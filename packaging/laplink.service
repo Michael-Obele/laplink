@@ -1,0 +1,17 @@
+# Laplink agent (systemd user unit).
+# ExecStart placeholder: install.sh copies the compiled agent binary to
+# %h/.local/bin/laplink, which is the path below. If you install the binary
+# somewhere else, edit ExecStart and the install destination together.
+[Unit]
+Description=Laplink agent
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/laplink
+Environment=LAPLINK_CONFIG=%h/.config/laplink/config.json
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

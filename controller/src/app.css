@@ -1,0 +1,13 @@
+@import 'tailwindcss';
+
+@theme {
+	--font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+	html { color-scheme: dark; background: #0b0f14; color: #e6edf3; }
+	body { @apply bg-[#0b0f14] text-[#e6edf3] font-sans antialiased; }
+	button:not(:disabled), [role='button']:not(:disabled) { cursor: pointer; }
+	* { -webkit-tap-highlight-color: transparent; }
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Laplink</string>
+    <string name="title_activity_main">Laplink</string>
+    <string name="package_name">com.laplink.app</string>
+    <string name="custom_url_scheme">com.laplink.app</string>
+</resources>

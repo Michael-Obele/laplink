@@ -1,0 +1,15 @@
+.nonstop/
+.superpowers/
+node_modules/
+dist/
+.svelte-kit/
+build/
+*.db
+*.db-wal
+*.db-shm
+agent/static/
+tools/
+packaging/dist/
+.swarm-b/
+*.jks
+*.keystore
