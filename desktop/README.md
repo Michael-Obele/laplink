@@ -47,7 +47,7 @@ bunx @tauri-apps/cli build
 
 The app keeps its connection settings in the webview `localStorage`, not in the agent database:
 
-- `laplink_base`: agent base URL — normally the Tailscale HTTPS MagicDNS URL (`https://<node>.<tailnet>.ts.net`) from pairing; defaults to `http://127.0.0.1:4319` for local development.
+- `laplink_base`: agent base URL, normally the Tailscale HTTPS MagicDNS URL (`https://<node>.<tailnet>.ts.net`) from pairing; defaults to `http://127.0.0.1:4319` for local development.
 - `laplink_token`: device bearer token from pairing or rotate.
 - `laplink_device_id` and `laplink_scopes`: paired device id and granted scopes.
 - `laplink_roots`: root ids defined in `~/.config/laplink/config.json` on the laptop, used by the Files destination. The agent enforces the real paths.
