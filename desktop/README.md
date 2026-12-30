@@ -1,56 +1,66 @@
-# sv
+# Laplink Desktop
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+Linux desktop app for Laplink, built with Tauri v2, SvelteKit and shadcn-svelte. It talks to the local Laplink agent and exposes eight destinations in one window: dashboard with live metrics, devices, pair, files, power, speed test, terminal and settings.
 
-## Creating a project
+The design contract and tokens live in `DESIGN.md` and `tokens.tokens.json`.
 
-If you're seeing this, you've probably already done this step. Congrats!
+## Requirements
 
-```sh
-# create a new project
-npx sv create my-app
-```
+- Bun (installs frontend dependencies and runs the Vite dev server).
+- Rust and Cargo, plus the Linux WebKitGTK and GTK development libraries required by Tauri v2 (`webkit2gtk-4.1`, `gtk+-3.0`, `libsoup-3.0`).
+- A running Laplink agent on this machine. The default base URL is `http://127.0.0.1:4319`.
 
-To recreate this project with the same configuration:
-
-```sh
-# recreate this project
-bun x sv@1.12.1 create --template minimal --types ts --add tailwindcss="plugins:none" --install bun desktop
-```
-
-## Adding features
-
-Add features to your project with `sv add`:
+## Development
 
 ```sh
-npx sv add
+cd desktop
+bun install
+bunx @tauri-apps/cli dev
 ```
 
-For example, to add Tailwind CSS:
+`bunx @tauri-apps/cli dev` runs `bun run dev` (Vite on `http://127.0.0.1:5174`) and opens the Tauri window against that URL. To run only the web frontend in a browser:
 
 ```sh
-npx sv add tailwindcss
+cd desktop
+bun run dev
 ```
 
-## Developing
+The desktop talks to the loopback agent through the scoped `tauri-plugin-http` capability, so cross-origin requests from the Vite origin work inside the webview. The `http:default` capability allows only `http://127.0.0.1:*` and `http://localhost:*`.
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+In debug builds the app registers `tauri-plugin-mcp-bridge` (with `withGlobalTauri: true` and `mcp-bridge:default`), which listens on port 9223 for the `tauri-dev` MCP driver. Release builds do not include the bridge.
+
+## Build and checks
 
 ```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+cd desktop
+bun run check
+bun test
+bun run lint
+bun run build
+cargo check --manifest-path src-tauri/Cargo.toml
+bunx @tauri-apps/cli build
 ```
 
-## Building
+`bun run lint` runs ESLint with `@shadcn/lint` rules (`no-arbitrary-values`, `no-raw-colors`, `no-unknown-classes`). `bun run build` produces the static SPA in `build/` using `@sveltejs/adapter-static` with `ssr = false` and an `index.html` fallback. `bunx @tauri-apps/cli build` bundles the Linux desktop binary.
 
-To create a production version of your app:
+## Local state
 
-```sh
-npm run build
-```
+The app keeps its connection settings in the webview `localStorage`, not in the agent database:
 
-You can preview the production build with `npm run preview`.
+- `laplink_base`: agent base URL, defaults to `http://127.0.0.1:4319`.
+- `laplink_token`: device bearer token from pairing or rotate.
+- `laplink_device_id` and `laplink_scopes`: paired device id and granted scopes.
+- `laplink_roots`: root ids defined in `~/.config/laplink/config.json` on the laptop, used by the Files destination. The agent enforces the real paths.
 
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+Change the base URL and token on the Settings destination, or enroll with the Pair destination using the `qr_payload` printed by `laplink admin pair start`.
+
+## Driving with tauri-dev MCP
+
+Start `bunx @tauri-apps/cli dev` in the background, then call the MCP tools in this order:
+
+1. `driver_session` with `action: "start"` (default port 9223), then `action: "status"`.
+2. `ipc_get_backend_state` and `manage_window` with `action: "list"`.
+3. `webview_dom_snapshot` with `type: "accessibility"`, `webview_screenshot`, `webview_interact`, `webview_keyboard` and `read_logs` with `source: "console"`.
+4. `driver_session` with `action: "stop"` and stop the dev process when finished.
+
+The console log should show only MCP bridge initialization and Vite HMR messages. No CSP or IPC errors are expected.

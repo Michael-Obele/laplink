@@ -2,6 +2,7 @@ node_modules
 
 # Output
 src-tauri/target/
+src-tauri/gen/
 .output
 .vercel
 .netlify

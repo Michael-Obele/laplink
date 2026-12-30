@@ -13,3 +13,5 @@ packaging/dist/
 .swarm-b/
 *.jks
 *.keystore
+.env*
+!.env.example
