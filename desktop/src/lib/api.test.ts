@@ -1,11 +1,72 @@
 import { describe, expect, test } from 'bun:test';
-import { DEFAULT_BASE, wsUrl } from './api.ts';
+import {
+	DEFAULT_BASE,
+	baseUrl,
+	isLoopbackBase,
+	loadRoots,
+	parseRootLine,
+	setBaseUrl,
+	setRoots,
+	wsUrl
+} from './api.ts';
 import { authFrame, closeFrame, decodeTerminalFrame, needsConfirm, openFrame, POWER_ARGV } from './frames.ts';
+import { Sha256, sha256Hex } from './sha256.ts';
+
+function stubStorage(): void {
+	const values = new Map<string, string>();
+	Object.defineProperty(globalThis, 'localStorage', {
+		configurable: true,
+		value: {
+			getItem: (key: string) => values.get(key) ?? null,
+			setItem: (key: string, value: string) => { values.set(key, value); },
+			removeItem: (key: string) => { values.delete(key); }
+		}
+	});
+}
 
 describe('desktop agent connection', () => {
 	test('defaults to loopback agent and derives ws URLs', () => {
 		expect(DEFAULT_BASE).toBe('http://127.0.0.1:4319');
 		expect(wsUrl('/ws/metrics')).toBe('ws://127.0.0.1:4319/ws/metrics');
+	});
+
+	test('refuses non-loopback base URLs and ignores tampered storage', () => {
+		stubStorage();
+		expect(isLoopbackBase('http://127.0.0.1:4319')).toBe(true);
+		expect(isLoopbackBase('http://localhost:4319/')).toBe(true);
+		expect(isLoopbackBase('http://192.168.1.5:4319')).toBe(false);
+		expect(isLoopbackBase('http://127.0.0.1:8080')).toBe(false);
+		expect(isLoopbackBase('https://127.0.0.1:4319')).toBe(false);
+		expect(setBaseUrl('http://192.168.1.5:4319')).toBe(DEFAULT_BASE);
+		expect(setBaseUrl('http://localhost:4319')).toBe('http://localhost:4319');
+		expect(localStorage.setItem('laplink_base', 'http://evil.example:4319'));
+		expect(baseUrl()).toBe(DEFAULT_BASE);
+	});
+
+	test('starts with no roots and stores writable flags', () => {
+		stubStorage();
+		expect(loadRoots()).toEqual([]);
+		localStorage.setItem('laplink_roots', JSON.stringify(['laplink']));
+		expect(loadRoots()).toEqual([]);
+		const roots = [...parseRootLine('photos, docs', false), ...parseRootLine('downloads', true)];
+		setRoots(roots);
+		expect(loadRoots()).toEqual([
+			{ id: 'photos', writable: false },
+			{ id: 'docs', writable: false },
+			{ id: 'downloads', writable: true }
+		]);
+	});
+
+	test('streaming SHA-256 matches WebCrypto', async () => {
+		const data = new Uint8Array(200_003);
+		for (let i = 0; i < data.length; i++) data[i] = (i * 31 + 7) % 251;
+		const hasher = new Sha256();
+		for (let i = 0; i < data.length; i += 4096) hasher.update(data.subarray(i, i + 4096));
+		const expected = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data as BufferSource))]
+			.map((b) => b.toString(16).padStart(2, '0')).join('');
+		expect(hasher.digestHex()).toBe(expected);
+		expect(sha256Hex(new TextEncoder().encode('abc')))
+			.toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
 	});
 
 	test('terminal frames encode and decode', () => {

@@ -77,6 +77,12 @@
 	}
 	/* Active destination distinctiveness (56x32 pill, 9999px radius, aria-current="page")
 	   is provided by material's navigation-bar/navigation-rail shadow styles. */
+	/* Overflow menu selected row uses the same secondary-container fill as the
+	   navigation active pill, instead of the default tertiary-container fill. */
+	m-menu::part(menu) {
+		--mtrl-menu-selected-container: var(--mtrl-sys-color-secondary-container);
+		--mtrl-menu-selected-label: var(--mtrl-sys-color-on-secondary-container);
+	}
 	/* Safe-area floor for scrolled content under a navigation bar. */
 	.ll-content {
 		padding-bottom: max(16px, env(safe-area-inset-bottom));

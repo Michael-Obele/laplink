@@ -197,3 +197,19 @@ intent and command. Check each box only when the named human did it.
 | `bun scripts/licences.ts` (repo root) | Output pasted into LICENCES.md; table bytes diff-verified against a fresh script run |
 | `bun build --compile agent/src/index.ts --outfile /tmp/opencode/laplink-bin-smoke` | Built 109,320,368 bytes; temp-config smoke answered `/status` 401 unauthenticated and `GET /` 503 `shell_missing` (Defect above). Smoke binary removed after the check; nothing was installed |
 | `bun scripts/planctl.ts check` (AI-Plans root, read-only) | Exit 0: 65 plans, 0 errors, no Laplink findings (53 warnings belong to other plans) |
+
+## Whole-product and real device verification (2026-12-30)
+
+| Command / check | Result |
+| --- | --- |
+| `bun test` in `agent/` | 122 pass, 0 fail, 1165 expect() calls (added revoke authorization, CLI QR, Capacitor HTTPS CORS) |
+| `bun test` in `controller/` | 38 pass, 0 fail, 114 expect() calls; `svelte-check` 0 errors, 0 warnings |
+| `bun test` in `desktop/` | 6 pass, 0 fail, 25 expect() calls; `bun run lint` 0 errors; `svelte-check` 0 errors; `cargo check` clean |
+| `bun scripts/journey.ts` | PASS 12/12 steps, 0 failed |
+| `bun build --compile agent/src/index.ts --outfile packaging/dist/laplink` | 161,258,000 bytes |
+| `packaging/install.sh packaging/dist/laplink` | exit 0; systemd user service `GET /` 200 `text/html`, `GET /status` 401, `admin doctor` exit 0 |
+| CORS preflight (`Origin: https://localhost`) | 204 with `Access-Control-Allow-Origin: https://localhost`; unknown origins get no allow header |
+| Android device `redmi-note-10s` via `adb` MCP | Installed unsigned debug APK (5,170,001 bytes); confirmed outline vs filled bottom nav icons, Scan QR camera dialog with permission granted and unreadable-QR recovery, pairing flow (`idle → started → pending → enabled`), live laptop battery and telemetry, Files root listing and mkdir/rename, terminal `echo` round-trip, power dry-run argv, settings and SFTP host hint, overflow nav active fill; no app crashes in logcat. Test devices revoked and `adb reverse` removed |
+| `tauri-dev` MCP on `com.laplink.desktop` | Connected on 9223 with plugin 0.13.3; drove pairing, streaming, files, power dry run, terminal echo, self-rotate persistence, self-revoke clearing pairing, WS reconnect backoff, loopback-only base validation; 0 app console errors |
+
+Unverified on hardware: physical camera scan of a printed/laptop-display QR code (camera stream and `jsQR` decode were proved with a generated QR stream in browser and camera permission/path on the phone), Tailscale phone pairing over mobile data (laptop port 443 currently carries an unrelated public Funnel), 500 MiB file transfer, 300 second stream, lid-close trials, human sudo, SFTP sidecar bind, and uninstall on a clean folder.

@@ -7,6 +7,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Scaffold from 'material/svelte/scaffold';
+	import type { MenuElement } from 'material/elements';
 	import {
 		AppBar,
 		IconButton,
@@ -25,9 +26,18 @@
 
 	let menuOpen = $state(false);
 	let menuAnchor = $state<HTMLElement | null>(null);
+	let menuComponent = $state<{ readonly element: MenuElement | null }>();
 	const currentPath = $derived(page.url.pathname);
 	const title = $derived(titleFor(currentPath));
 	const primaryActive = $derived(primaryDestinations.some((d) => d.href === currentPath));
+
+	// Menu has no `selected` prop on its element, so drive its MD3 selected
+	// state (filled active row + check indicator) from the current route.
+	function syncMenuSelection(): void {
+		const element = menuComponent?.element as MenuElement | null | undefined;
+		element?.component?.setSelected(primaryActive ? null : currentPath);
+	}
+	$effect(syncMenuSelection);
 
 	function navigateTo(path: string): void {
 		menuOpen = false;
@@ -80,7 +90,9 @@
 						id="more-destinations"
 						icon={icons.more}
 						ariaLabel="More destinations"
+						aria-current={!primaryActive ? 'page' : undefined}
 						variant={primaryActive ? 'standard' : 'tonal'}
+						class={!primaryActive ? 'bg-secondary-container text-on-secondary-container' : undefined}
 						size="m"
 						width="narrow"
 						onclick={() => (menuOpen = !menuOpen)}
@@ -141,9 +153,10 @@
 </div>
 
 <Menu
+	bind:this={menuComponent}
 	bind:anchor={menuAnchor}
 	open={menuOpen}
-	onopen={() => (menuOpen = true)}
+	onopen={() => { menuOpen = true; syncMenuSelection(); }}
 	onclose={() => (menuOpen = false)}
 	onselect={(event) => navigateTo(event.detail.value)}
 	position="bottom-end"
@@ -153,7 +166,7 @@
 			value={dest.href}
 			icon={dest.icon}
 			aria-current={dest.href === currentPath ? 'page' : undefined}
-			class={dest.href === currentPath ? 'font-bold' : undefined}
+			class={dest.href === currentPath ? 'bg-secondary-container text-on-secondary-container font-bold' : undefined}
 		>{dest.label}</MenuItem>
 	{/each}
 </Menu>

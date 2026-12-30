@@ -30,13 +30,14 @@
 	const confirmOk = $derived(selected !== null && (!needsConfirm(selected) || typed.trim() === 'confirm'));
 
 	function open(action: Action): void {
+		if (!hasControl) return;
 		selected = action;
 		typed = '';
 		errorText = '';
 	}
 
 	async function execute(): Promise<void> {
-		if (!selected || !confirmOk) return;
+		if (!hasControl || !selected || !confirmOk) return;
 		const action = selected;
 		busy = true;
 		errorText = '';
@@ -83,7 +84,7 @@
 				</Card.Header>
 				<Card.Content class="space-y-3">
 					<p class="rounded border border-border bg-background px-2.5 py-1.5 font-mono text-xs">{POWER_ARGV[action].join(' ')}</p>
-					<Button size="sm" variant={needsConfirm(action) ? 'destructive' : 'default'} onclick={() => open(action)}>{POWER_LABEL[action]}</Button>
+					<Button size="sm" variant={needsConfirm(action) ? 'destructive' : 'default'} disabled={!hasControl} onclick={() => open(action)}>{POWER_LABEL[action]}</Button>
 				</Card.Content>
 			</Card.Root>
 		{/each}
@@ -122,7 +123,7 @@
 			</div>
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => { selected = null; typed = ''; }}>Cancel</Button>
-				<Button variant={needsConfirm(selected) ? 'destructive' : 'default'} disabled={!confirmOk || busy} onclick={() => void execute()}>
+				<Button variant={needsConfirm(selected) ? 'destructive' : 'default'} disabled={!hasControl || !confirmOk || busy} onclick={() => void execute()}>
 					{busy ? 'Working…' : POWER_LABEL[selected]}
 				</Button>
 			</Dialog.Footer>

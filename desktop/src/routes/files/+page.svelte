@@ -10,7 +10,8 @@
 	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
 	import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
 	import { agentFetch, apiRequest, baseUrl, errorMessage, loadRoots, setRoots, token } from '$lib/api.ts';
-	import { session, syncSession } from '$lib/session.svelte.ts';
+	import { Sha256 } from '$lib/sha256.ts';
+	import { syncSession } from '$lib/session.svelte.ts';
 	import { formatBytes, formatClock } from '$lib/format.ts';
 	import type { FileEntry, FileList } from '$lib/types.ts';
 	import {
@@ -27,7 +28,7 @@
 
 	const CHUNK = 4 * 1024 * 1024;
 
-	let roots = $state<string[]>([]);
+	let roots = $state<ReturnType<typeof loadRoots>>([]);
 	let rootId = $state('');
 	let dir = $state('');
 	let entries = $state<FileEntry[]>([]);
@@ -43,12 +44,19 @@
 	let renameName = $state('');
 	let picker: HTMLInputElement | null = null;
 
+	function bindPicker(node: HTMLInputElement): () => void {
+		picker = node;
+		return () => { picker = null; };
+	}
+
 	onMount(() => {
 		syncSession();
 		roots = loadRoots();
-		rootId = roots[0] ?? '';
+		rootId = roots[0]?.id ?? '';
 		void browse();
 	});
+
+	const writable = $derived(roots.find((r) => r.id === rootId)?.writable ?? false);
 
 	function pathFor(name: string): string {
 		return dir ? `${dir}/${name}` : name;
@@ -120,19 +128,21 @@
 		}
 	}
 
-	async function sha256(buffer: ArrayBuffer): Promise<string> {
-		const digest = await crypto.subtle.digest('SHA-256', buffer);
-		return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
-	}
-
 	async function uploadFile(file: File): Promise<void> {
 		if (!rootId) { errorText = 'Add a root id in Settings first.'; return; }
+		if (!writable) { errorText = 'This root is read-only. Upload refused.'; return; }
+		if (file.size === 0) { errorText = 'Empty files cannot be uploaded by the agent.'; return; }
 		busy = true;
 		errorText = '';
 		notice = `Hashing ${file.name}…`;
 		try {
-			const buffer = await file.arrayBuffer();
-			const hash = await sha256(buffer);
+			const chunks = Math.ceil(file.size / CHUNK);
+			const hasher = new Sha256();
+			for (let i = 0; i < chunks; i++) {
+				const bytes = new Uint8Array(await file.slice(i * CHUNK, Math.min((i + 1) * CHUNK, file.size)).arrayBuffer());
+				hasher.update(bytes);
+			}
+			const hash = hasher.digestHex();
 			const wirePath = pathFor(file.name);
 			const open = await apiRequest<{ id: string; chunk_size: number }>('/files/uploads', {
 				method: 'POST',
@@ -140,20 +150,19 @@
 			});
 			if (!open.ok || !open.data) { errorText = errorMessage(open); notice = ''; return; }
 			const id = open.data.id;
-			const chunks = Math.ceil(file.size / CHUNK);
 			for (let i = 0; i < chunks; i++) {
-				notice = `Uploading ${file.name} — chunk ${i + 1} of ${chunks}`;
-				const slice = buffer.slice(i * CHUNK, Math.min((i + 1) * CHUNK, file.size));
+				notice = `Uploading ${file.name}: chunk ${i + 1} of ${chunks}`;
+				const bytes = new Uint8Array(await file.slice(i * CHUNK, Math.min((i + 1) * CHUNK, file.size)).arrayBuffer());
 				const chunkResult = await apiRequest(`/files/uploads/${encodeURIComponent(id)}/chunks/${i}`, {
 					method: 'PUT',
-					rawBody: slice,
+					rawBody: bytes,
 					headers: { 'content-type': 'application/octet-stream' }
 				});
 				if (!chunkResult.ok) { errorText = errorMessage(chunkResult); notice = ''; return; }
 			}
 			const done = await apiRequest<{ committed: boolean; sha256: string }>(`/files/uploads/${encodeURIComponent(id)}/complete`, { method: 'POST' });
 			if (!done.ok) { errorText = errorMessage(done); notice = ''; return; }
-			notice = `Uploaded ${file.name} — SHA-256 ${done.data?.sha256.slice(0, 12)}…`;
+			notice = `Uploaded ${file.name}: SHA-256 ${done.data?.sha256.slice(0, 12)}`;
 			await browse();
 		} catch {
 			errorText = 'Upload failed: could not hash or reach the laptop.';
@@ -164,6 +173,7 @@
 	}
 
 	async function createFolder(): Promise<void> {
+		if (!writable) { errorText = 'This root is read-only. Folder creation refused.'; return; }
 		if (!mkdirName.trim()) return;
 		busy = true;
 		errorText = '';
@@ -177,6 +187,7 @@
 	}
 
 	async function rename(): Promise<void> {
+		if (!writable) { errorText = 'This root is read-only. Rename refused.'; return; }
 		if (!renameTarget || !renameName.trim()) return;
 		busy = true;
 		errorText = '';
@@ -193,6 +204,7 @@
 	}
 
 	async function trash(entry: FileEntry): Promise<void> {
+		if (!writable) { errorText = 'This root is read-only. Trash refused.'; return; }
 		busy = true;
 		errorText = '';
 		const result = await apiRequest<{ id: string }>('/files/trash', { method: 'POST', body: { root_id: rootId, path: pathFor(entry.name) } });
@@ -204,6 +216,7 @@
 	}
 
 	async function restore(id: string): Promise<void> {
+		if (!writable) { errorText = 'This root is read-only. Restore refused.'; return; }
 		busy = true;
 		errorText = '';
 		const result = await apiRequest('/files/restore', { method: 'POST', body: { id } });
@@ -243,25 +256,31 @@
 						value={rootId}
 						onchange={(e) => changeRoot(e.currentTarget.value)}
 					>
-						{#each roots as r (r)}<option value={r}>{r}</option>{/each}
+						{#each roots as r (r.id)}<option value={r.id}>{r.id}{r.writable ? ' (write)' : ' (read)'}</option>{/each}
 					</select>
 				</div>
 				<Button variant="outline" onclick={up} disabled={!dir || busy}><ArrowLeft class="size-4" aria-hidden="true" /> Up</Button>
 				<Button variant="outline" onclick={() => void browse()} disabled={busy}><RefreshCw class="size-4" aria-hidden="true" /> Refresh</Button>
-				<Button variant="outline" onclick={() => { mkdirOpen = true; }} disabled={busy || !rootId}><Plus class="size-4" aria-hidden="true" /> New folder</Button>
-				<Button onclick={() => picker?.click()} disabled={busy || !rootId}><Upload class="size-4" aria-hidden="true" /> Upload</Button>
-				<input bind:this={picker} type="file" class="sr-only" aria-label="Choose a file to upload" onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) void uploadFile(f); }} />
+				<Button variant="outline" onclick={() => { mkdirOpen = true; }} disabled={busy || !rootId || !writable}><Plus class="size-4" aria-hidden="true" /> New folder</Button>
+				<Button onclick={() => picker?.click()} disabled={busy || !rootId || !writable}><Upload class="size-4" aria-hidden="true" /> Upload</Button>
+				<input {@attach bindPicker} type="file" class="sr-only" aria-label="Choose a file to upload" onchange={(e) => { const f = e.currentTarget.files?.[0]; if (f) void uploadFile(f); }} />
 			</div>
 
 			<p class="font-mono text-xs text-muted-foreground">/{rootId}/{dir}</p>
 
 			{#if loading}
 				<div class="space-y-2">{#each [0, 1, 2, 3] as i (i)}<Skeleton class="h-10 w-full" />{/each}</div>
+			{:else if !rootId}
+				<div class="rounded-md border border-border bg-card px-4 py-10 text-center">
+					<FolderOpen class="mx-auto size-6 text-muted-foreground" aria-hidden="true" />
+					<p class="mt-2 text-sm font-medium">No roots configured</p>
+					<p class="text-xs text-muted-foreground">Add read or write root ids in Settings to browse files.</p>
+				</div>
 			{:else if entries.length === 0}
 				<div class="rounded-md border border-border bg-card px-4 py-10 text-center">
 					<FolderOpen class="mx-auto size-6 text-muted-foreground" aria-hidden="true" />
 					<p class="mt-2 text-sm font-medium">Empty folder</p>
-					<p class="text-xs text-muted-foreground">Upload a file or create a folder above.</p>
+					<p class="text-xs text-muted-foreground">{writable ? 'Upload a file or create a folder above.' : 'This root is read-only.'}</p>
 				</div>
 			{:else}
 				<ScrollArea class="h-105">
@@ -275,18 +294,21 @@
 								</button>
 								<div class="flex items-center gap-2">
 									<span class="font-mono text-xs text-muted-foreground">{formatClock(entry.mtime_ms)}</span>
-									<Button size="sm" variant="ghost" onclick={() => { renameTarget = entry.name; renameName = entry.name; }}>Rename</Button>
+									<Button size="sm" variant="ghost" disabled={!writable || busy} onclick={() => { renameTarget = entry.name; renameName = entry.name; }}>Rename</Button>
 									{#if entry.type === 'file'}
-										<Button size="sm" variant="ghost" onclick={() => void download(entry)} aria-label="Download {entry.name}"><Download class="size-4" /></Button>
+										<Button size="sm" variant="ghost" disabled={busy} onclick={() => void download(entry)} aria-label="Download {entry.name}"><Download class="size-4" /></Button>
 									{/if}
-									<Button size="sm" variant="ghost" onclick={() => void trash(entry)} aria-label="Trash {entry.name}"><Trash class="size-4" /></Button>
+									<Button size="sm" variant="ghost" disabled={!writable || busy} onclick={() => void trash(entry)} aria-label="Trash {entry.name}"><Trash class="size-4" /></Button>
 								</div>
 							</div>
 						{/each}
 					</div>
 				</ScrollArea>
 			{/if}
-			<p class="text-xs text-muted-foreground">{total} items in this folder · write actions depend on the root's writable flag on the laptop.</p>
+			<div class="flex flex-wrap items-center gap-2">
+				<p class="text-xs text-muted-foreground">{total} items in this folder · the agent enforces the root's writable flag.</p>
+				{#if rootId}<Badge variant={writable ? 'default' : 'secondary'}>{writable ? 'writable root' : 'read-only root'}</Badge>{/if}
+			</div>
 
 			{#if trashIds.length > 0}
 				<div class="space-y-2 border-t border-border pt-3">
@@ -294,7 +316,7 @@
 					{#each trashIds as id (id)}
 						<div class="flex items-center justify-between gap-2 font-mono text-xs">
 							<span class="truncate text-muted-foreground">{id}</span>
-							<Button size="sm" variant="outline" disabled={busy} onclick={() => void restore(id)}>Restore</Button>
+							<Button size="sm" variant="outline" disabled={busy || !writable} onclick={() => void restore(id)}>Restore</Button>
 						</div>
 					{/each}
 				</div>
@@ -315,7 +337,7 @@
 		</div>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => { mkdirOpen = false; }}>Cancel</Button>
-			<Button disabled={!mkdirName.trim() || busy} onclick={() => void createFolder()}>Create</Button>
+			<Button disabled={!mkdirName.trim() || busy || !writable} onclick={() => void createFolder()}>Create</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
@@ -332,7 +354,7 @@
 		</div>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => { renameTarget = null; }}>Cancel</Button>
-			<Button disabled={!renameName.trim() || busy} onclick={() => void rename()}>Rename</Button>
+			<Button disabled={!renameName.trim() || busy || !writable} onclick={() => void rename()}>Rename</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

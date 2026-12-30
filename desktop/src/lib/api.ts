@@ -34,12 +34,29 @@ export function storeValue(key: keyof typeof KEYS, value: string | null): void {
 	else localStorage.setItem(KEYS[key], value);
 }
 
+// The Tauri CSP and HTTP capability pin the agent to loopback port 4319.
+// Refuse any other base so the UI cannot silently diverge from that config.
+export function isLoopbackBase(value: string): boolean {
+	try {
+		const url = new URL(clean(value));
+		if (url.protocol !== 'http:') return false;
+		if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') return false;
+		if (url.port !== '4319') return false;
+		if (url.pathname !== '/' && url.pathname !== '') return false;
+		return !url.search && !url.hash && !url.username && !url.password;
+	} catch {
+		return false;
+	}
+}
+
 export function baseUrl(): string {
-	return clean(loadStored('base')) || DEFAULT_BASE;
+	const saved = clean(loadStored('base'));
+	return saved && isLoopbackBase(saved) ? saved : DEFAULT_BASE;
 }
 
 export function setBaseUrl(value: string): string {
 	const next = clean(value) || DEFAULT_BASE;
+	if (!isLoopbackBase(next)) return baseUrl();
 	storeValue('base', next);
 	return next;
 }
@@ -75,19 +92,38 @@ export function setScopes(scopes: string[]): void {
 	storeValue('scopes', JSON.stringify(scopes));
 }
 
-export function loadRoots(): string[] {
+export interface RootChoice {
+	id: string;
+	writable: boolean;
+}
+
+// The agent does not publish root ids over HTTP, so this desktop stores the
+// ids the owner enters in Settings along with their writable flag. Local only.
+export function loadRoots(): RootChoice[] {
 	const raw = loadStored('roots');
-	if (!raw) return ['laplink'];
+	if (!raw) return [];
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : ['laplink'];
+		if (!Array.isArray(parsed)) return [];
+		return parsed
+			.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
+			.map((row) => ({ id: String(row.id ?? ''), writable: row.writable === true }))
+			.filter((row) => row.id.length > 0);
 	} catch {
-		return ['laplink'];
+		return [];
 	}
 }
 
-export function setRoots(roots: string[]): void {
-	storeValue('roots', JSON.stringify(roots.filter((r) => r.trim().length > 0)));
+export function setRoots(roots: RootChoice[]): void {
+	storeValue('roots', JSON.stringify(roots.filter((r) => r.id.trim().length > 0)));
+}
+
+export function parseRootLine(value: string, writable: boolean): RootChoice[] {
+	return value
+		.split(/[\n,]/)
+		.map((id) => id.trim())
+		.filter(Boolean)
+		.map((id) => ({ id, writable }));
 }
 
 export interface ApiResult<T> {

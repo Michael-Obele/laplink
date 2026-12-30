@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ServerWebSocket } from "bun";
+import type { Server, ServerWebSocket } from "bun";
 import { loadConfig, resolveRoots, type AgentConfig } from "./config.ts";
 import { SampleAssembler, type Sample } from "./sample.ts";
 import { AgentStore, mintToken, randomId, sha256Hex, parseScopes, type DeviceRow } from "./store.ts";
@@ -92,6 +92,30 @@ const STATIC_MIME: Record<string, string> = {
 };
 
 const API_PREFIXES = new Set(["status", "files", "devices", "ws", "power", "speedtest", "audit"]);
+
+// The Capacitor Android WebView defaults to androidScheme="https" with
+// hostname="localhost", so its bundled UI loads from https://localhost
+// (http://localhost for custom HTTP schemes, capacitor://localhost on iOS)
+// while calling the agent on 127.0.0.1:4319 or https://<tailnet>:443.
+// CORS is limited to those WebView origins.
+const CORS_ALLOWED_ORIGINS = new Set(["https://localhost", "http://localhost", "capacitor://localhost"]);
+const CORS_PREFLIGHT_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Max-Age": "600",
+};
+function allowedCorsOrigin(request: Request): string | null {
+  const origin = request.headers.get("origin");
+  return origin && CORS_ALLOWED_ORIGINS.has(origin) ? origin : null;
+}
+function withCors(response: Response, request: Request): Response {
+  if (response.status === 101) return response; // WebSocket upgrades are not governed by CORS.
+  const headers = new Headers(response.headers);
+  headers.set("Vary", "Origin");
+  const origin = allowedCorsOrigin(request);
+  if (origin) headers.set("Access-Control-Allow-Origin", origin);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8", ...headers } });
@@ -367,43 +391,7 @@ export function startAgent(options: StartOptions = {}) {
       ?? fail("shell_missing", 503, "Static shell is missing; copy the controller build into agent/static.");
   }
 
-  const server = Bun.serve<WsData>({
-    hostname: "127.0.0.1",
-    port: options.port ?? (Number(process.env.LAPLINK_PORT) || 4319),
-    idleTimeout: 0,
-    websocket: {
-      perMessageDeflate: false,
-      open(ws) {
-        clients.add(ws);
-        ws.data.authTimer = setTimeout(() => { if (!ws.data.authenticated) ws.close(4401, "auth_timeout"); }, 5000);
-      },
-      message(ws, message) {
-        if (ws.data.kind === "terminal") {
-          hub.handleRaw(ws as TerminalSocket, message as string | Uint8Array);
-          return;
-        }
-        if (ws.data.authenticated) return;
-        let frame: unknown;
-        try { frame = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)); }
-        catch { ws.close(4401, "bad_auth_frame"); return; }
-        if (typeof frame !== "object" || frame === null) { ws.close(4401, "bad_auth_frame"); return; }
-        const authFrame = frame as { type?: unknown; token?: unknown };
-        if (authFrame.type !== "auth" || typeof authFrame.token !== "string") { ws.close(4401, "bad_auth_frame"); return; }
-        const auth = authorize(authFrame.token, "read");
-        if (!auth.ok) { ws.close(4401, auth.reason ?? "unauthenticated"); return; }
-        ws.data.authenticated = true;
-        ws.data.deviceId = auth.device!.id;
-        ws.data.tokenHash = sha256Hex(authFrame.token);
-        if (ws.data.authTimer) clearTimeout(ws.data.authTimer);
-        for (const sample of assembler.all()) ws.send(JSON.stringify(sample));
-      },
-      close(ws) {
-        clients.delete(ws);
-        if (ws.data.authTimer) clearTimeout(ws.data.authTimer);
-        if (ws.data.kind === "terminal") hub.detach(ws as TerminalSocket);
-      },
-    },
-    async fetch(request, serve) {
+  async function route(request: Request, serve: Server<WsData>): Promise<Response> {
       const url = new URL(request.url);
       const path = url.pathname;
       const method = request.method;
@@ -514,6 +502,8 @@ export function startAgent(options: StartOptions = {}) {
         const auth = requireScope(request, "read");
         if (auth.error) return auth.error;
         const id = decodeURIComponent(revoke[1]);
+        const isControl = parseScopes(auth.device!.scopes).includes("control");
+        if (!isControl && auth.device!.id !== id) return fail("insufficient_scope", 403, "A read-scoped device may revoke only itself.");
         if (!store.getDevice(id)) return fail("not_found", 404, "Device does not exist.");
         try {
           store.auditMutation({ device_id: id, path: id, action: "revoke", bytes: 0, result: "ok", created_at: now() }, () => store.revokeDevice(id));
@@ -536,6 +526,55 @@ export function startAgent(options: StartOptions = {}) {
       }
 
       return fail("not_found", 404, "no such route");
+  }
+
+  const server = Bun.serve<WsData>({
+    hostname: "127.0.0.1",
+    port: options.port ?? (Number(process.env.LAPLINK_PORT) || 4319),
+    idleTimeout: 0,
+    websocket: {
+      perMessageDeflate: false,
+      open(ws) {
+        clients.add(ws);
+        ws.data.authTimer = setTimeout(() => { if (!ws.data.authenticated) ws.close(4401, "auth_timeout"); }, 5000);
+      },
+      message(ws, message) {
+        if (ws.data.kind === "terminal") {
+          hub.handleRaw(ws as TerminalSocket, message as string | Uint8Array);
+          return;
+        }
+        if (ws.data.authenticated) return;
+        let frame: unknown;
+        try { frame = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)); }
+        catch { ws.close(4401, "bad_auth_frame"); return; }
+        if (typeof frame !== "object" || frame === null) { ws.close(4401, "bad_auth_frame"); return; }
+        const authFrame = frame as { type?: unknown; token?: unknown };
+        if (authFrame.type !== "auth" || typeof authFrame.token !== "string") { ws.close(4401, "bad_auth_frame"); return; }
+        const auth = authorize(authFrame.token, "read");
+        if (!auth.ok) { ws.close(4401, auth.reason ?? "unauthenticated"); return; }
+        ws.data.authenticated = true;
+        ws.data.deviceId = auth.device!.id;
+        ws.data.tokenHash = sha256Hex(authFrame.token);
+        if (ws.data.authTimer) clearTimeout(ws.data.authTimer);
+        for (const sample of assembler.all()) ws.send(JSON.stringify(sample));
+      },
+      close(ws) {
+        clients.delete(ws);
+        if (ws.data.authTimer) clearTimeout(ws.data.authTimer);
+        if (ws.data.kind === "terminal") hub.detach(ws as TerminalSocket);
+      },
+    },
+    async fetch(request, serve) {
+      const origin = allowedCorsOrigin(request);
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: origin
+            ? { Vary: "Origin", "Access-Control-Allow-Origin": origin, ...CORS_PREFLIGHT_HEADERS }
+            : { Vary: "Origin" },
+        });
+      }
+      return withCors(await route(request, serve), request);
     },
   });
 

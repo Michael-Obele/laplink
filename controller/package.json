@@ -37,6 +37,7 @@
     "@capacitor/local-notifications": "^9.0.0",
     "@lucide/svelte": "^1.91.0",
     "@sveltejs/adapter-static": "^4.0.1",
+    "jsqr": "^1.4.0",
     "material": "^3.23.23",
     "svelte-idb": "^0.1.6",
     "valibot": "^1.6.0"

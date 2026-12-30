@@ -1,7 +1,9 @@
 // Inline SVG markup for Material web component `icon` / `selectedIcon` attributes.
 // M3 components take icon markup as HTML strings, not framework components.
+// MD3 nav CSS forces `svg { fill: currentColor }`, which beats a presentation
+// attribute, so the inline fill style keeps outline and filled variants distinct.
 const svg = (body: string, filled = false): string =>
-	`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${filled ? '1.5' : '2'}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+	`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="${filled ? 'currentColor' : 'none'}" style="fill:${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${filled ? '1.5' : '2'}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const icons = {
 	home: svg('<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>'),

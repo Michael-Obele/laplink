@@ -73,30 +73,48 @@ You need Bun. From a checkout of this repo:
    bun agent/src/cli.ts admin doctor --config ~/.config/laplink/config.json
    ```
 
-5. Pair the phone. On the laptop start pairing, then in the app enter
-   the six-digit code the CLI prints, then confirm scopes on the laptop
-   (the confirm step is the only place scopes are granted; no flags
-   means read-only):
+5. Reach the app from the phone. Publish loopback 4319 on your tailnet
+   with Tailscale Serve (tailnet only, never Funnel):
+
+   ```
+   tailscale serve --bg --https=443 http://127.0.0.1:4319
+   ```
+
+   Read the MagicDNS name from `tailscale status --json` (`Self.DNSName`)
+   and log both laptop and phone into the same tailnet. Install the
+   unsigned Android debug APK from the releases page, or build it with
+   `cd controller && bun run build && bunx cap sync`, then
+   `cd android && ./gradlew assembleDebug` (the APK lands in
+   `android/app/build/outputs/apk/debug/`). Android only, no iOS build.
+   For USB trials without Tailscale, `adb reverse tcp:4319 tcp:4319`
+   and open `http://127.0.0.1:4319/` on the phone instead.
+
+6. Pair the phone. In the app's Pair screen, set Agent base URL to your
+   `https://<magicdns>` address (or `http://127.0.0.1:4319` over USB),
+   then on the laptop run:
 
    ```
    bun agent/src/cli.ts admin pair start --config ~/.config/laplink/config.json
+   ```
+
+   In the app, tap Scan QR and point the camera at the QR printed by
+   the CLI, or paste the whole `qr_payload` line. Tap Start pairing,
+   enter the six-digit code and tap Submit code. On the laptop
+   confirm scopes (the confirm step is the only place scopes are
+   granted; no flags means read-only):
+
+   ```
    bun agent/src/cli.ts admin devices confirm <device-id> --read --write --control --config ~/.config/laplink/config.json
    ```
 
    Scopes: `read` (status, metrics, file reads), `write` (uploads,
    mkdir, rename, trash), `control` (terminal, power, speed test).
-   Grant `control` only to your own phone. List devices with
+   Grant `control` only to your own phone. The app does not publish root
+   ids over HTTP, so type your root id in Settings under Read root ids
+   and Write root ids before using Files. List devices with
    `bun agent/src/cli.ts admin devices list --config ...`. Revoke or
    rotate any time with `bun agent/src/cli.ts admin devices
    revoke|rotate <device-id> --config ...`.
-
-6. Reach the app from the phone. Publishing loopback 4319 (for example
-   `tailscale serve --bg --https=443 http://127.0.0.1:4319` on Branch A)
-   is a human step with its own login; it is parked in ACCEPTANCE.md
-   with exact steps, together with installing the Android APK
-   (`cd controller && bun run build && bunx cap sync`, then
-   `cd android && ./gradlew assembleDebug`; the APK lands in
-   `android/app/build/outputs/apk/debug/`).
 
 ### Config example
 

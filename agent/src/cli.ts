@@ -5,6 +5,7 @@ import { ConfigError, loadConfig, resolveRoots, saveConfig, type AgentConfig } f
 import { AgentStore, mintToken, randomId, parseScopes, type AuditRow } from "./store.ts";
 import { SFTP_KEY_WARNING, SftpError, ensureKeypair, rotateKeypair, sftpPaths, sftpSettings, sftpState, syncSidecar, type SyncResult } from "./sftp.ts";
 import { resolveProgram } from "./programs.ts";
+import * as QRCode from "qrcode";
 
 const USAGE = `Usage: bun src/cli.ts admin <command> [args]
 
@@ -111,6 +112,9 @@ try {
     console.log(`code: ${code}`);
     console.log(`secret: ${secret}`);
     console.log(`qr_payload: ${JSON.stringify(payload)}`);
+    // Scannable terminal QR for the exact qr_payload string above.
+    console.log("");
+    console.log(await QRCode.toString(JSON.stringify(payload), { type: "terminal", small: true, margin: 1 }));
   }
 
   else if (group === "devices" && command === "list") {

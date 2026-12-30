@@ -6,7 +6,7 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
 	import { apiRequest, errorMessage } from '$lib/api.ts';
-	import { session, syncSession } from '$lib/session.svelte.ts';
+	import { clearPairing, savePairing, session, syncSession } from '$lib/session.svelte.ts';
 	import { formatClock } from '$lib/format.ts';
 	import type { Device } from '$lib/types.ts';
 	import { CircleExclamationPoint, Monitor, RefreshCw, RotateCcw, Trash } from '@lucide/svelte';
@@ -16,6 +16,7 @@
 	let notice = $state('');
 	let devices = $state<Device[]>([]);
 	let busyId = $state<string | null>(null);
+	let rotatedToken = $state<string | null>(null);
 
 	onMount(() => {
 		syncSession();
@@ -39,16 +40,21 @@
 		busyId = id;
 		errorText = '';
 		notice = '';
+		rotatedToken = null;
 		const result = await apiRequest<{ id: string; token: string }>(`/devices/${encodeURIComponent(id)}/rotate`, { method: 'POST' });
 		busyId = null;
 		if (!result.ok || !result.data) {
 			errorText = errorMessage(result);
 			return;
 		}
-		if (session.deviceId === id) {
-			session.token = result.data.token;
+		const self = session.deviceId === id;
+		if (self) {
+			savePairing(result.data.token, session.deviceId ?? id, session.scopes);
+			rotatedToken = result.data.token;
+			notice = `Rotated ${id}. The new token is saved locally and shown once below; reloads now use it.`;
+		} else {
+			notice = `Rotated ${id}. The new token was shown once on the laptop terminal.`;
 		}
-		notice = `Rotated ${id}. Store the new token in Settings if this desktop is ${session.deviceId === id ? 'the rotated device' : 'not the rotated device'}.`;
 		await load();
 	}
 
@@ -56,10 +62,16 @@
 		busyId = id;
 		errorText = '';
 		notice = '';
+		rotatedToken = null;
 		const result = await apiRequest<{ id: string; revoked: boolean }>(`/devices/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
 		busyId = null;
 		if (!result.ok) {
 			errorText = errorMessage(result);
+			return;
+		}
+		if (session.deviceId === id) {
+			clearPairing();
+			notice = `Revoked ${id}. This desktop's stored token was cleared; pair again to reconnect.`;
 			return;
 		}
 		notice = `Revoked ${id}. Its token stops working on the next request.`;
@@ -84,6 +96,16 @@
 	{:else}
 		{#if errorText}<Alert.Root variant="destructive"><CircleExclamationPoint class="size-4" /><Alert.Title>Request failed</Alert.Title><Alert.Description>{errorText}</Alert.Description></Alert.Root>{/if}
 		{#if notice}<Alert.Root><Badge variant="default">done</Badge><Alert.Title>Updated</Alert.Title><Alert.Description>{notice}</Alert.Description></Alert.Root>{/if}
+		{#if rotatedToken}
+			<Alert.Root>
+				<Badge variant="outline">shown once</Badge>
+				<Alert.Title>New token for this desktop</Alert.Title>
+				<Alert.Description>
+					Copy it now if you need it elsewhere. It is already saved in this app.
+					<code class="mt-1 block break-all font-mono text-xs text-foreground">{rotatedToken}</code>
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
 
 		{#if loading}
 			<div class="space-y-2">{#each [0, 1, 2] as i (i)}<Skeleton class="h-20 w-full" />{/each}</div>
@@ -97,7 +119,7 @@
 							<div class="space-y-1">
 								<div class="flex flex-wrap items-center gap-2">
 									<span class="font-mono text-sm font-semibold">{device.name}</span>
-									<Badge variant={device.state === 'confirmed' ? 'default' : device.state === 'revoked' ? 'destructive' : 'secondary'}>{device.state}</Badge>
+									<Badge variant={device.state === 'enabled' ? 'default' : device.state === 'revoked' ? 'destructive' : 'secondary'}>{device.state}</Badge>
 									{#if device.id === session.deviceId}<Badge variant="outline">this desktop</Badge>{/if}
 								</div>
 								<p class="font-mono text-xs text-muted-foreground">

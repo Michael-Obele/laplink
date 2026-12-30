@@ -1,13 +1,21 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { Button, Card, Snackbar, TextField } from 'material/svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { Button, Card, Dialog, Progress, Snackbar, TextField } from 'material/svelte';
+	import jsQR from 'jsqr';
 	import Notice from '#lib/components/Notice.svelte';
 	import { apiRequest, commitTypedBase, errorMessage, saveBase } from '#lib/api.ts';
 	import { clearPaired, hydrateSession, session, setPaired } from '#lib/session.svelte.ts';
 	import { icons } from '#lib/nav.ts';
 
 	type Stage = 'idle' | 'starting' | 'started' | 'submitting' | 'pending' | 'enabled' | 'dead';
+	type ScanState = 'idle' | 'requesting' | 'scanning' | 'denied' | 'unavailable' | 'invalid';
 
+	const eyeIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12"/><circle cx="12" cy="12" r="3"/></svg>';
+	const eyeOffIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2"/><path d="M6.6 6.6C3.7 8.5 2 12 2 12s3.6 7 10 7c1.6 0 3-.4 4.3-1"/><path d="m2 2 20 20"/></svg>';
+	const qrIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M20 14v3"/><path d="M14 20h3"/><path d="M20 20h1"/></svg>';
+
+	let revealSecret = $state(false);
+	let revealToken = $state(false);
 	let stage = $state<Stage>('idle');
 	let payloadText = $state('');
 	let sessionId = $state('');
@@ -23,17 +31,121 @@
 	let fieldError = $state(false);
 	let tokenError = $state(false);
 	let noticeOpen = $state(false);
+	let scanOpen = $state(false);
+	let scanState = $state<ScanState>('idle');
+	let scanNotice = $state('');
 
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
 	let stopped = false;
+	let stream = $state<MediaStream | null>(null);
+	let video = $state<HTMLVideoElement | null>(null);
+	let scanCanvas: HTMLCanvasElement | null = null;
+	let scanFrame = 0;
+	let scanStartedAt = 0;
 
 	onMount(() => {
 		void hydrateSession().then(() => { baseUrl = session.base; });
 		return () => { stopped = true; stopPoll(); };
 	});
 
+	onDestroy(() => {
+		stopped = true;
+		stopPoll();
+		stopScan();
+	});
+
 	function stopPoll(): void {
 		if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+	}
+
+	function stopScan(): void {
+		if (scanFrame) { cancelAnimationFrame(scanFrame); scanFrame = 0; }
+		if (stream) {
+			for (const track of stream.getTracks()) track.stop();
+			stream = null;
+		}
+		if (video) video.srcObject = null;
+		scanCanvas = null;
+	}
+
+	function closeScan(): void {
+		stopScan();
+		scanOpen = false;
+		scanState = 'idle';
+		scanNotice = '';
+	}
+
+	async function openScan(): Promise<void> {
+		stopScan();
+		scanNotice = '';
+		scanState = 'requesting';
+		scanOpen = true;
+		if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+			scanState = 'unavailable';
+			scanNotice = 'Camera API is not available here. Use the Android app, or paste the qr_payload line instead.';
+			return;
+		}
+		try {
+			stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } } });
+		} catch (error) {
+			stopScan();
+			const name = error instanceof DOMException ? error.name : '';
+			if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+				scanState = 'denied';
+				scanNotice = 'Camera permission denied. Allow camera access for this app, or paste the qr_payload line instead.';
+			} else {
+				scanState = 'unavailable';
+				scanNotice = 'Camera unavailable on this device. Paste the qr_payload line instead.';
+			}
+			return;
+		}
+		if (!scanOpen || stopped) { closeScan(); return; }
+		scanStartedAt = performance.now();
+		scanState = 'scanning';
+		scanFrame = requestAnimationFrame(scanTick);
+	}
+
+	function scanTick(): void {
+		scanFrame = 0;
+		if (!scanOpen || !stream || stopped) return;
+		if (!video) { scanFrame = requestAnimationFrame(scanTick); return; }
+		if (video.srcObject !== stream) {
+			video.srcObject = stream;
+			void video.play().catch(() => {});
+		}
+		if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.videoHeight > 0) {
+			const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+			const width = Math.max(1, Math.round(video.videoWidth * scale));
+			const height = Math.max(1, Math.round(video.videoHeight * scale));
+			if (!scanCanvas) scanCanvas = document.createElement('canvas');
+			if (scanCanvas.width !== width || scanCanvas.height !== height) {
+				scanCanvas.width = width;
+				scanCanvas.height = height;
+			}
+			const ctx = scanCanvas.getContext('2d', { willReadFrequently: true });
+			if (ctx) {
+				ctx.drawImage(video, 0, 0, width, height);
+				const image = ctx.getImageData(0, 0, width, height);
+				const found = jsQR(image.data, width, height);
+				if (found?.data) {
+					payloadText = found.data;
+					if (!parsePayload()) {
+						stopScan();
+						scanState = 'invalid';
+						scanNotice = 'QR decoded, but it is not a valid qr_payload. Paste the qr_payload line or try again.';
+						return;
+					}
+					closeScan();
+					tell('QR code scanned. Session id, secret and base URL filled.');
+					return;
+				}
+				if (scanState === 'scanning' && performance.now() - scanStartedAt > 4000) {
+					scanState = 'invalid';
+					scanNotice = 'No readable QR found. Hold the laptop code steady inside the frame, or paste the qr_payload line.';
+				}
+			}
+		}
+		scanFrame = requestAnimationFrame(scanTick);
 	}
 
 	function tell(text: string): void {
@@ -53,8 +165,14 @@
 			if (typeof parsed.session_id === 'string') sessionId = parsed.session_id;
 			if (typeof parsed.secret === 'string') secret = parsed.secret;
 			if (typeof parsed.address === 'string' && typeof parsed.port === 'number') {
-				baseUrl = 'http://' + parsed.address + ':' + String(parsed.port);
-				session.base = saveBase(baseUrl);
+				const payloadBase = 'http://' + parsed.address + ':' + String(parsed.port);
+				const currentBase = baseUrl.trim().replace(/\/+$/, '');
+				// The laptop CLI prints its loopback address. On a phone over Tailscale
+				// Serve the user's custom HTTPS base must win over that loopback URL.
+				if (!currentBase || currentBase === 'https://localhost' || currentBase === payloadBase) {
+					baseUrl = payloadBase;
+					session.base = saveBase(payloadBase);
+				}
 			}
 			return true;
 		} catch {
@@ -166,7 +284,7 @@
 
 <div class="space-y-4">
 	<Card variant="filled" headline="Pair this device">
-		<p class="mb-4 text-body-medium text-on-surface-variant">On the laptop run laplink admin pair start, then paste its qr_payload line here. The six-digit code is confirmed at the PC terminal; scopes are granted there only.</p>
+		<p class="mb-4 text-body-medium text-on-surface-variant">On the laptop run laplink admin pair start, then scan its QR code or paste its qr_payload line here. The six-digit code is confirmed at the PC terminal; scopes are granted there only.</p>
 		{#snippet headerAction()}
 			<span
 				class="rounded-pill px-3 py-1 text-label-medium font-medium"
@@ -180,13 +298,18 @@
 		{/snippet}
 
 		<div class="space-y-4">
-			<TextField
-				type="multiline"
-				rows={3}
-				label="qr_payload from the laptop"
-				bind:value={payloadText}
-				supportingText={'Paste the full qr_payload line, e.g. {"session_id":"ses_...","secret":"..."}'}
-			/>
+			<div class="flex flex-col gap-2 sm:flex-row sm:items-start">
+				<div class="min-w-0 flex-1">
+					<TextField
+						type="multiline"
+						rows={3}
+						label="qr_payload from the laptop"
+						bind:value={payloadText}
+						supportingText={'Paste the full qr_payload line, e.g. {"session_id":"ses_...","secret":"..."}'}
+					/>
+				</div>
+				<Button variant="outlined" size="m" icon={qrIcon} onclick={() => void openScan()} disabled={scanOpen}>Scan QR</Button>
+			</div>
 			<div class="grid gap-4 sm:grid-cols-2">
 				<TextField
 					label="Session id"
@@ -196,6 +319,10 @@
 				/>
 				<TextField
 					label="Pairing secret"
+					type={revealSecret ? 'text' : 'password'}
+					trailingIcon={revealSecret ? eyeOffIcon : eyeIcon}
+					trailingIconLabel={revealSecret ? 'Hide pairing secret' : 'Show pairing secret'}
+					ontrailing={() => (revealSecret = !revealSecret)}
 					bind:value={secret}
 					error={fieldError && !secret}
 					supportingText={fieldError && !secret ? 'Pairing secret is required to start pairing.' : 'From the laptop output.'}
@@ -206,7 +333,7 @@
 			<TextField
 				label="Agent base URL (local only)"
 				bind:value={baseUrl}
-				supportingText="Stored in localStorage as laplink_base. The payload address and port prefill this when present."
+				supportingText="Stored in localStorage as laplink_base. The payload address and port prefill this field only when it is empty or still the default."
 			/>
 			{#if message}<Notice tone={stage === 'dead' ? 'error' : 'info'} message={message} />{/if}
 		</div>
@@ -247,6 +374,10 @@
 			<div class="space-y-4">
 				<TextField
 					label="Device token"
+					type={revealToken ? 'text' : 'password'}
+					trailingIcon={revealToken ? eyeOffIcon : eyeIcon}
+					trailingIconLabel={revealToken ? 'Hide device token' : 'Show device token'}
+					ontrailing={() => (revealToken = !revealToken)}
 					bind:value={tokenText}
 					error={tokenError}
 					supportingText={tokenError ? 'Paste a device token first.' : 'llp_...'}
@@ -265,5 +396,42 @@
 	GET /devices/pair/:session every 2 seconds until the device is enabled or the session dies.
 	A pending token unlocks nothing until the owner confirms it.
 </p>
+
+<Dialog open={scanOpen} onclose={closeScan} headline="Scan pairing QR">
+	<div class="space-y-4">
+		{#if scanState === 'requesting'}
+			<div class="flex items-center gap-3 rounded-tile bg-surface-container-high px-4 py-3">
+				<Progress variant="circular" indeterminate size={32} ariaLabel="Requesting camera" />
+				<span class="text-body-large text-on-surface-variant">Requesting camera...</span>
+			</div>
+		{:else if scanState === 'denied' || scanState === 'unavailable' || scanState === 'invalid'}
+			<Notice tone={scanState === 'invalid' ? 'warning' : 'error'} message={scanNotice} />
+		{/if}
+
+		{#if scanState === 'scanning' || scanState === 'invalid'}
+			<div class="relative overflow-hidden rounded-large bg-surface-container-highest">
+				<video
+					bind:this={video}
+					class="block aspect-square w-full object-cover"
+					playsinline
+					muted
+					aria-label="Camera viewfinder for the pairing QR code"
+				></video>
+				<div class="pointer-events-none absolute inset-0 flex items-end justify-center p-4">
+					<span class="rounded-pill bg-surface-container-high px-3 py-1 text-label-medium text-on-surface-variant">
+						{scanState === 'invalid' && !stream ? 'QR not decoded' : 'Align the laptop QR code inside the frame'}
+					</span>
+				</div>
+			</div>
+		{/if}
+
+		{#if scanState === 'invalid' && !stream}
+			<div><Button variant="outlined" size="m" onclick={() => void openScan()}>Try camera again</Button></div>
+		{/if}
+	</div>
+	{#snippet actions()}
+		<Button variant="text" size="m" onclick={closeScan}>Close</Button>
+	{/snippet}
+</Dialog>
 
 <Snackbar open={noticeOpen} onclose={() => (noticeOpen = false)} message={message} duration="long" dismissible />

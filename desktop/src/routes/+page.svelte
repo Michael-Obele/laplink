@@ -15,27 +15,62 @@
 	import type { Sample, StatusSample } from '$lib/types.ts';
 	import { Activity, CircleExclamationPoint, Link, RefreshCw } from '@lucide/svelte';
 
+	const RETRY_DELAYS = [2000, 5000, 10000];
+
 	let loading = $state(true);
 	let errorText = $state('');
 	let sample = $state<StatusSample | null>(null);
 	let history = $state<Sample[]>([]);
+	// /ws/metrics broadcasts Sample objects, which do not carry inhibitor or
+	// sftp. Refresh those from GET /status on connect and while live.
+	let statusExtras = $state<{
+		inhibitor: StatusSample['agent']['inhibitor'] | null;
+		sftp: StatusSample['sftp'] | null;
+	}>({ inhibitor: null, sftp: null });
 	let clock = $state(Date.now());
 	let socket: WebSocket | null = null;
-	let intentionalClose = false;
+	let retryTimer: ReturnType<typeof setTimeout> | null = null;
+	let attempt = 0;
+	let stopped = false;
+
+	function detachSocket(): void {
+		if (!socket) return;
+		const ws = socket;
+		socket = null;
+		ws.onopen = null;
+		ws.onmessage = null;
+		ws.onclose = null;
+		ws.onerror = null;
+		try { ws.close(); } catch { /* already closed */ }
+	}
 
 	onMount(() => {
 		syncSession();
 		const ticker = setInterval(() => { clock = Date.now(); }, 1000);
+		const statusTicker = setInterval(() => {
+			if (!stopped && session.connection === 'live') void refreshStatusExtras();
+		}, 30_000);
 		if (session.token) void load();
 		else loading = false;
 		return () => {
+			stopped = true;
 			clearInterval(ticker);
-			intentionalClose = true;
-			try { socket?.close(); } catch { /* already closed */ }
-			socket = null;
-			if (session.connection === 'live') session.connection = 'idle';
+			clearInterval(statusTicker);
+			if (retryTimer) clearTimeout(retryTimer);
+			detachSocket();
+			if (session.connection !== 'idle') session.connection = 'idle';
 		};
 	});
+
+	async function refreshStatusExtras(): Promise<void> {
+		if (stopped || !session.token) return;
+		const result = await apiRequest<StatusSample>('/status');
+		if (!result.ok || !result.data) return;
+		statusExtras = {
+			inhibitor: result.data.agent.inhibitor ?? null,
+			sftp: result.data.sftp ?? result.data.agent.sftp ?? null
+		};
+	}
 
 	async function load(): Promise<void> {
 		loading = true;
@@ -49,48 +84,68 @@
 		}
 		sample = result.data;
 		history = [result.data];
-		if (session.token) connect();
+		statusExtras = {
+			inhibitor: result.data.agent.inhibitor ?? null,
+			sftp: result.data.sftp ?? result.data.agent.sftp ?? null
+		};
+		if (!session.token) return;
+		if (session.connection === 'live') void refreshStatusExtras();
+		else connect();
+	}
+
+	function scheduleRetry(): void {
+		if (stopped) return;
+		attempt += 1;
+		const delay = RETRY_DELAYS[Math.min(attempt - 1, RETRY_DELAYS.length - 1)];
+		if (retryTimer) clearTimeout(retryTimer);
+		retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
+		session.connection = 'reconnecting';
 	}
 
 	function connect(): void {
-		if (!session.token) return;
-		intentionalClose = false;
-		session.connection = 'connecting';
-		try { socket?.close(); } catch { /* already closed */ }
+		if (stopped || !session.token) return;
+		if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+		const wasLive = session.connection === 'live';
+		session.connection = attempt === 0 ? 'connecting' : 'reconnecting';
+		detachSocket();
 		const ws = new WebSocket(wsUrl('/ws/metrics'));
 		socket = ws;
 		ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: session.token }));
 		ws.onmessage = (event) => {
+			if (socket !== ws || stopped) return;
 			try {
 				const next = JSON.parse(String(event.data)) as Sample;
 				if (typeof next.seq !== 'number' || !next.battery) return;
-				// /status carries inhibitor + sftp blocks; the WS sample stream does not.
-				// Keep the last status-only fields attached while live samples advance.
-				sample = {
-					...next,
-					sftp: sample?.sftp,
-					agent: {
-						...next.agent,
-						...(sample?.agent.inhibitor ? { inhibitor: sample.agent.inhibitor } : {}),
-						...(sample?.agent.sftp ? { sftp: sample.agent.sftp } : {})
-					}
-				};
+				sample = next;
 				history = [...history, next].slice(-120);
+				attempt = 0;
 				session.connection = 'live';
+				if (!wasLive) void refreshStatusExtras();
 			} catch { /* ignore malformed frame */ }
 		};
 		ws.onclose = () => {
-			if (socket !== ws || intentionalClose) return;
-			session.connection = 'offline';
+			if (socket !== ws || stopped) return;
+			socket = null;
+			scheduleRetry();
 		};
 		ws.onerror = () => { try { ws.close(); } catch { /* noop */ } };
 	}
 
 	const snapshotAge = $derived(sample ? Math.max(0, (clock - sample.ts) / 1000) : 0);
 	const offline = $derived(session.connection === 'offline' && sample !== null);
-	const cpuHistory = $derived(history.map((s) => s.cpu?.percent ?? 0));
-	const netHistory = $derived(history.map((s) => Math.max(0, s.network?.[0]?.down_bytes_per_second ?? 0)));
-	const memHistory = $derived(history.map((s) => s.memory?.used_percent ?? 0));
+	const reconnecting = $derived(session.connection === 'reconnecting');
+	const activeInhibitor = $derived(statusExtras.inhibitor ?? sample?.agent.inhibitor ?? null);
+	const activeSftp = $derived(statusExtras.sftp ?? sample?.sftp ?? sample?.agent.sftp ?? null);
+	const cpuHistory = $derived(history.map((s) => s.cpu?.percent).filter((v): v is number => v !== null));
+	const netHistory = $derived(
+		history
+			.map((s) => {
+				const iface = s.default_route ? s.network.find((n) => n.name === s.default_route) : undefined;
+				return iface?.down_bytes_per_second ?? null;
+			})
+			.filter((v): v is number => v !== null)
+	);
+	const memHistory = $derived(history.map((s) => s.memory?.used_percent).filter((v): v is number => v !== null));
 </script>
 
 {#if !session.token}
@@ -111,10 +166,16 @@
 		{#if offline}
 			<Alert.Root variant="destructive">
 				<CircleExclamationPoint class="size-4" />
-				<Alert.Title>Offline — showing last snapshot</Alert.Title>
+				<Alert.Title>Offline: showing last snapshot</Alert.Title>
 				<Alert.Description>
 					Last sample {formatClock(sample?.ts)} ({formatAge(snapshotAge)} old). The laptop may be asleep or unreachable at {session.base}.
 				</Alert.Description>
+			</Alert.Root>
+		{:else if reconnecting}
+			<Alert.Root>
+				<Activity class="size-4" />
+				<Alert.Title>Reconnecting</Alert.Title>
+				<Alert.Description>Retrying the metrics stream at {session.base}. Showing the last received sample.</Alert.Description>
 			</Alert.Root>
 		{/if}
 		{#if errorText}
@@ -214,7 +275,7 @@
 						<Card.Description class="font-mono text-xs tracking-widest uppercase">Network</Card.Description>
 					</Card.Header>
 					<Card.Content class="space-y-3">
-						<Sparkline values={netHistory} token="var(--chart-1)" label="Primary interface download history" />
+						<Sparkline values={netHistory} token="var(--chart-1)" label="Default route download history" />
 						<p class="font-mono text-xs text-muted-foreground">
 							default route {sample.default_route ?? 'n/a'} · gateway {sample.gateway_ms === null ? 'n/a' : `${sample.gateway_ms} ms`}
 						</p>
@@ -294,14 +355,14 @@
 						<div class="flex flex-wrap gap-2">
 							<Badge variant="outline">agent {sample.agent.version}</Badge>
 							<Badge variant="outline">uptime {formatDuration(sample.agent.uptime_seconds)}</Badge>
-							{#if sample.agent.inhibitor}
-								<Badge variant={sample.agent.inhibitor.active ? 'default' : 'secondary'}>
-									inhibitor {sample.agent.inhibitor.active ? 'active' : 'off'}
+							{#if activeInhibitor}
+								<Badge variant={activeInhibitor.active ? 'default' : 'secondary'}>
+									inhibitor {activeInhibitor.active ? 'active' : 'off'}
 								</Badge>
 							{/if}
-							{#if sample.sftp}
-								<Badge variant={sample.sftp.state === 'drifted' ? 'destructive' : sample.sftp.state === 'synced' ? 'default' : 'secondary'}>
-									SFTP {sample.sftp.state}
+							{#if activeSftp}
+								<Badge variant={activeSftp.state === 'drifted' ? 'destructive' : activeSftp.state === 'synced' ? 'default' : 'secondary'}>
+									SFTP {activeSftp.state}
 								</Badge>
 							{/if}
 						</div>

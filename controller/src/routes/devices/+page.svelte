@@ -5,7 +5,7 @@
 	import Notice from '#lib/components/Notice.svelte';
 	import { apiRequest, errorMessage } from '#lib/api.ts';
 	import { formatClock } from '#lib/format.ts';
-	import { clearPaired, hydrateSession, session } from '#lib/session.svelte.ts';
+	import { clearPaired, hydrateSession, session, setPaired } from '#lib/session.svelte.ts';
 	import { icons } from '#lib/nav.ts';
 	import type { Device } from '#lib/types.ts';
 
@@ -16,6 +16,7 @@
 	let noticeOpen = $state(false);
 	let revokeTarget = $state<Device | null>(null);
 	let busy = $state(false);
+	let rotatedToken = $state('');
 
 	function tell(message: string): void {
 		notice = message;
@@ -58,12 +59,41 @@
 		await load();
 	}
 
+	async function rotateSelf(): Promise<void> {
+		const id = session.deviceId;
+		if (!session.token || !id) return;
+		busy = true;
+		errorText = '';
+		rotatedToken = '';
+		const result = await apiRequest<{ id: string; token: string }>('/devices/' + encodeURIComponent(id) + '/rotate', {
+			method: 'POST', token: session.token
+		});
+		busy = false;
+		if (!result.ok || !result.data?.token) {
+			errorText = errorMessage(result.code, result.message || 'Invalid rotate response.');
+			return;
+		}
+		await setPaired(result.data.token, result.data.id ?? id, [...session.scopes]);
+		rotatedToken = result.data.token;
+		tell('Device token rotated and saved locally. The old token no longer works.');
+	}
+
 	onMount(() => { void hydrateSession().then(load); });
 
 	const dialogOpen = $derived(revokeTarget !== null);
 </script>
 
 <div class="space-y-4">
+	{#if rotatedToken}
+		<Card variant="filled" headline="New device token">
+			<p class="text-body-medium text-on-surface-variant">Shown once. Saved locally on this device; the old token no longer works.</p>
+			<p class="mt-2 break-all font-mono text-body-medium">{rotatedToken}</p>
+			{#snippet actions()}
+				<Button variant="text" size="m" onclick={() => { rotatedToken = ''; }}>Hide token</Button>
+			{/snippet}
+		</Card>
+	{/if}
+
 	<Card variant="outlined" headline="Devices">
 		{#snippet headerAction()}
 			<Button variant="outlined" size="m" icon={icons.refresh} onclick={load} disabled={loading}>
@@ -120,6 +150,9 @@
 						{/if}
 						{#snippet actions()}
 							{#if !device.revoked_at}
+								{#if device.id === session.deviceId && session.token}
+									<Button variant="outlined" size="m" loading={busy} disabled={busy} onclick={rotateSelf}>Rotate token</Button>
+								{/if}
 								<Button variant="text" size="m" onclick={() => { revokeTarget = device; }}>Revoke</Button>
 							{/if}
 						{/snippet}

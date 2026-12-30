@@ -33,7 +33,7 @@
 		{ href: '/settings', label: 'Settings', icon: Settings, hint: 'Connection and SFTP' }
 	] as const;
 
-	const current = $derived(destinations.find((d) => d.href === page.url.pathname) ?? destinations[0]);
+	const current = $derived(destinations.find((d) => d.href === page.url.pathname) ?? null);
 	const statusLabel = $derived(
 		!session.token
 			? 'unpaired'
@@ -41,7 +41,9 @@
 				? 'streaming'
 				: session.connection === 'connecting'
 					? 'connecting'
-					: 'offline'
+					: session.connection === 'reconnecting'
+						? 'reconnecting'
+						: 'offline'
 	);
 	const statusVariant = $derived(
 		session.connection === 'live' ? 'default' : session.connection === 'offline' ? 'destructive' : 'secondary'
@@ -82,9 +84,9 @@
 							{#each destinations as dest (dest.href)}
 								<Sidebar.MenuItem>
 									<Sidebar.MenuButton
-										isActive={current.href === dest.href}
+										isActive={current?.href === dest.href}
 										tooltipContent={dest.label}
-										class={current.href === dest.href
+										class={current?.href === dest.href
 											? 'h-10 border-s-2 border-primary bg-sidebar-accent font-semibold text-sidebar-accent-foreground'
 											: 'h-10 text-sidebar-foreground/80 hover:text-sidebar-accent-foreground'}
 									>
@@ -92,7 +94,7 @@
 											<a
 												{...props}
 												href={dest.href}
-												aria-current={current.href === dest.href ? 'page' : undefined}
+												aria-current={current?.href === dest.href ? 'page' : undefined}
 												title={dest.hint}
 											>
 												<dest.icon class="size-4 shrink-0" aria-hidden="true" />
@@ -121,7 +123,7 @@
 			<header class="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-card/60 px-4">
 				<Sidebar.Trigger aria-label="Toggle navigation rail" />
 				<div class="min-w-0 flex-1">
-					<h1 class="truncate text-base font-semibold tracking-tight">{current.label}</h1>
+					<h1 class="truncate text-base font-semibold tracking-tight">{current?.label ?? 'Not found'}</h1>
 				</div>
 				<Badge variant={statusVariant} class="font-mono text-xs">
 					{statusLabel}

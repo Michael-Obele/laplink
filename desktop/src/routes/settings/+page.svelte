@@ -9,14 +9,15 @@
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { Separator } from '$lib/components/ui/separator/index.js';
 	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import { apiRequest, errorMessage, loadRoots, setRoots, setToken } from '$lib/api.ts';
+	import { apiRequest, errorMessage, isLoopbackBase, loadRoots, parseRootLine, setRoots, setToken } from '$lib/api.ts';
 	import { clearPairing, session, syncSession, updateBase } from '$lib/session.svelte.ts';
 	import type { StatusSample } from '$lib/types.ts';
 	import { CircleCheck, CircleExclamationPoint, KeyRound, Link, RefreshCw } from '@lucide/svelte';
 
 	let baseInput = $state('');
 	let tokenInput = $state('');
-	let rootsText = $state('');
+	let readRootsText = $state('');
+	let writeRootsText = $state('');
 	let loading = $state(true);
 	let testing = $state(false);
 	let errorText = $state('');
@@ -27,9 +28,15 @@
 		syncSession();
 		baseInput = session.base;
 		tokenInput = session.token ?? '';
-		rootsText = loadRoots().join('\n');
+		refreshRootsText();
 		void load();
 	});
+
+	function refreshRootsText(): void {
+		const roots = loadRoots();
+		readRootsText = roots.filter((r) => !r.writable).map((r) => r.id).join('\n');
+		writeRootsText = roots.filter((r) => r.writable).map((r) => r.id).join('\n');
+	}
 
 	async function load(): Promise<void> {
 		loading = true;
@@ -47,6 +54,10 @@
 	}
 
 	function saveConnection(): void {
+		if (!isLoopbackBase(baseInput)) {
+			errorText = 'Base URL must be loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319), matching the desktop CSP.';
+			return;
+		}
 		session.base = updateBase(baseInput);
 		baseInput = session.base;
 		setToken(tokenInput.trim() || null);
@@ -57,8 +68,9 @@
 	}
 
 	function saveRoots(): void {
-		const parsed = rootsText.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+		const parsed = [...parseRootLine(readRootsText, false), ...parseRootLine(writeRootsText, true)];
 		setRoots(parsed);
+		refreshRootsText();
 		notice = `Saved ${parsed.length} root id(s) for browsing.`;
 	}
 </script>
@@ -83,7 +95,8 @@
 
 					<div class="grid gap-2">
 						<Label for="settings-base">Base URL</Label>
-						<Input id="settings-base" bind:value={baseInput} placeholder="http://127.0.0.1:4319" />
+						<Input id="settings-base" bind:value={baseInput} placeholder="http://127.0.0.1:4319" aria-invalid={!isLoopbackBase(baseInput)} />
+						<p class="text-xs text-muted-foreground">Loopback only: http://127.0.0.1:4319 or http://localhost:4319. The desktop CSP and HTTP capability pin the laptop agent to loopback port 4319, so other bases are refused.</p>
 					</div>
 					<div class="grid gap-2">
 						<Label for="settings-token">Device token</Label>
@@ -160,9 +173,16 @@
 					<Card.Description>Root ids defined in <span class="font-mono text-foreground">~/.config/laplink/config.json</span> on the laptop. The agent enforces the real paths.</Card.Description>
 				</Card.Header>
 				<Card.Content class="space-y-3">
-					<div class="grid gap-2">
-						<Label for="settings-roots">One root id per line</Label>
-						<textarea id="settings-roots" bind:value={rootsText} rows="5" class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground"></textarea>
+					<p class="text-xs text-muted-foreground">The agent does not publish root ids over HTTP, so this desktop uses the ids you enter here. Read roots refuse uploads and edits; write roots allow them. The agent still enforces the real paths and writable flags.</p>
+					<div class="grid gap-2 sm:grid-cols-2">
+						<div class="grid gap-2">
+							<Label for="settings-read-roots">Read root ids (one per line)</Label>
+							<textarea id="settings-read-roots" bind:value={readRootsText} rows="5" class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground"></textarea>
+						</div>
+						<div class="grid gap-2">
+							<Label for="settings-write-roots">Write root ids (one per line)</Label>
+							<textarea id="settings-write-roots" bind:value={writeRootsText} rows="5" class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground"></textarea>
+						</div>
 					</div>
 					<Button onclick={saveRoots}><KeyRound class="size-4" aria-hidden="true" /> Save root ids</Button>
 				</Card.Content>

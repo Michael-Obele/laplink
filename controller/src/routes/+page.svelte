@@ -174,7 +174,7 @@
 		<!-- Battery is always the first card and stays above the fold on a phone. -->
 		<Card variant="filled" headline="Laptop battery" class="sm:col-span-2">
 			<div class="mb-4 flex flex-wrap items-center gap-2">
-				<p class="text-body-medium text-on-surface-variant">Primary power reading, refreshed every 5 seconds</p>
+				<p class="text-body-medium text-on-surface-variant">Primary power reading, refreshed every second on the metrics stream</p>
 				<span
 					class="rounded-pill px-3 py-1 text-label-medium font-medium"
 					class:bg-primary-container={shown?.battery.plugged}

@@ -1,6 +1,6 @@
 import { baseUrl, deviceId, loadScopes, setBaseUrl, setDeviceId, setScopes, setToken, token } from './api.ts';
 
-export type Connection = 'idle' | 'connecting' | 'live' | 'offline';
+export type Connection = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'offline';
 
 export const session = $state({
 	base: baseUrl(),

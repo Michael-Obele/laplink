@@ -134,7 +134,7 @@ test("revoking a device over HTTP closes its live terminal within a tick", async
   const { agent, base, store } = start(makeConfig(dir));
   try {
     const victim = seedDevice(store, ["control"], "victim");
-    const admin = seedDevice(store, ["read"], "admin");
+    const admin = seedDevice(store, ["control"], "admin");
     const c = openTerminal(agent.server.port, victim.token);
     await c.ready;
     c.send({ type: "input", data: "echo before-revoke-marker\n" });

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import * as QRCode from "qrcode";
 import { auth, cleanup, cliJson, makeConfig, runCli, seedDevice, start, tempDir, writeFile } from "./helpers.ts";
 import { startAgent } from "../src/index.ts";
 import { resolveRoots } from "../src/config.ts";
@@ -119,7 +120,7 @@ test("device list, self rotate, cross rotate refusal and revoke semantics", asyn
   const dir = tempDir();
   const { agent, base, store } = start(makeConfig(dir));
   try {
-    const a = seedDevice(store, ["read"], "a");
+    const a = seedDevice(store, ["control"], "a");
     const b = seedDevice(store, ["read"], "b");
     expect((await fetch(`${base}/devices`, { headers: auth(a.token) })).status).toBe(200);
     const oldToken = a.token;
@@ -255,4 +256,31 @@ test("CLI confirm/revoke/rotate are fail-closed when the audit insert fails", as
     expect(rotate.stderr.toString()).toContain("audit_unavailable");
     expect(store.getDevice(id)?.token_hash).toBe(before);
   } finally { agent.stop(); cleanup(dir); }
+});
+
+test("pair start prints a non-empty terminal QR for the exact qr_payload", async () => {
+  const dir = tempDir();
+  try {
+    const result = runCli(dir, ["pair", "start"]);
+    expect(result.exitCode).toBe(0);
+    const out = result.stdout.toString();
+    const payloadLine = out.match(/^qr_payload: (.+)$/m)?.[1]!;
+    expect(payloadLine).toBeTruthy();
+    expect(JSON.parse(payloadLine)).toMatchObject({ address: "127.0.0.1", port: 4319 });
+
+    // QR generation itself: real matrix and non-empty terminal string for the payload.
+    const matrix = QRCode.create(payloadLine);
+    expect(matrix.modules.size).toBeGreaterThan(0);
+    expect(matrix.modules.data.length).toBe(matrix.modules.size ** 2);
+    const expectedQr = await QRCode.toString(payloadLine, { type: "terminal", small: true, margin: 1 });
+    expect(expectedQr.length).toBeGreaterThan(0);
+    expect(expectedQr).toContain("\x1b[");
+
+    // The CLI renders the QR after the verbatim qr_payload line, with no extra secret lines.
+    const marker = `qr_payload: ${payloadLine}`;
+    const afterPayload = out.slice(out.indexOf(marker) + marker.length);
+    expect(afterPayload).toContain("\x1b[47m");
+    expect(afterPayload).toMatch(/[█▀▄]/);
+    expect(out.split("secret: ").length).toBe(2);
+  } finally { cleanup(dir); }
 });

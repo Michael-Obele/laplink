@@ -61,6 +61,7 @@
 	}
 
 	async function run(): Promise<void> {
+		if (!hasControl) return;
 		errorText = '';
 		notice = '';
 		unavailable = '';
@@ -112,7 +113,7 @@
 			{#if unavailable}<Alert.Root variant="destructive"><CircleExclamationPoint class="size-4" /><Alert.Title>Unavailable</Alert.Title><Alert.Description>{unavailable} Passive network rates still stream on the dashboard.</Alert.Description></Alert.Root>{/if}
 			{#if errorText}<Alert.Root variant="destructive"><CircleExclamationPoint class="size-4" /><Alert.Title>Request failed</Alert.Title><Alert.Description>{errorText}</Alert.Description></Alert.Root>{/if}
 			{#if notice}<Alert.Root><CircleCheck class="size-4" /><Alert.Title>Status</Alert.Title><Alert.Description>{notice}</Alert.Description></Alert.Root>{/if}
-			{#if !hasControl}<p class="text-xs text-muted-foreground">No recorded control scope. POST /speedtest requires control; the agent decides.</p>{/if}
+			{#if !hasControl}<p class="text-xs text-muted-foreground">No recorded control scope. Pair with control scope at the laptop terminal to enable running a speed test.</p>{/if}
 
 			<div class="grid gap-3 sm:grid-cols-3">
 				<div class="rounded-md border border-border bg-background p-4">
@@ -136,7 +137,7 @@
 			{/if}
 
 			<div class="flex flex-wrap gap-2">
-				<Button onclick={() => void run()} disabled={running}><Gauge class="size-4" aria-hidden="true" /> {running ? 'Running…' : 'Run speed test'}</Button>
+				<Button onclick={() => void run()} disabled={running || !hasControl}><Gauge class="size-4" aria-hidden="true" /> {running ? 'Running…' : 'Run speed test'}</Button>
 				<Button variant="outline" onclick={() => void refreshLast()}>Refresh last result</Button>
 			</div>
 			<p class="text-xs text-muted-foreground">There is no cancel endpoint; a running test ends by its own 120 second watchdog.</p>

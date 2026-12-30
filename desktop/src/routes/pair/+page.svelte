@@ -7,7 +7,7 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { Separator } from '$lib/components/ui/separator/index.js';
-	import { apiRequest, errorMessage, setBaseUrl } from '$lib/api.ts';
+	import { apiRequest, errorMessage, isLoopbackBase, setBaseUrl } from '$lib/api.ts';
 	import { savePairing, session, syncSession } from '$lib/session.svelte.ts';
 	import { CircleCheck, CircleExclamationPoint, Link } from '@lucide/svelte';
 
@@ -48,7 +48,12 @@
 			if (typeof parsed.session_id === 'string') sessionId = parsed.session_id;
 			if (typeof parsed.secret === 'string') secret = parsed.secret;
 			if (typeof parsed.address === 'string' && typeof parsed.port === 'number') {
-				setBaseUrl(`http://${parsed.address}:${parsed.port}`);
+				const payloadBase = `http://${parsed.address}:${parsed.port}`;
+				if (!isLoopbackBase(payloadBase)) {
+					errorText = 'Pairing payload must point at the loopback agent on port 4319 (127.0.0.1 or localhost).';
+					return false;
+				}
+				setBaseUrl(payloadBase);
 				baseInput = session.base;
 				syncSession();
 			}
@@ -59,16 +64,21 @@
 		}
 	}
 
-	function commitBase(): void {
+	function commitBase(): boolean {
+		if (!isLoopbackBase(baseInput)) {
+			errorText = 'Base URL must be loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319).';
+			return false;
+		}
 		session.base = setBaseUrl(baseInput);
 		baseInput = session.base;
+		return true;
 	}
 
 	async function startPairing(): Promise<void> {
 		errorText = '';
 		message = '';
 		if (payloadText.trim() && !parsePayload()) return;
-		commitBase();
+		if (!commitBase()) return;
 		if (!sessionId.trim() || !secret.trim()) {
 			errorText = 'Paste the qr_payload from the laptop, or fill the session id and secret fields.';
 			return;
@@ -114,9 +124,9 @@
 	}
 
 	async function submitCode(): Promise<void> {
-		commitBase();
 		errorText = '';
 		message = '';
+		if (!commitBase()) return;
 		if (!code.trim()) {
 			errorText = 'Enter the six-digit code shown on the laptop.';
 			return;
@@ -153,7 +163,8 @@
 
 			<div class="grid gap-2">
 				<Label for="pair-base">Agent base URL</Label>
-				<Input id="pair-base" bind:value={baseInput} placeholder="http://127.0.0.1:4319" />
+				<Input id="pair-base" bind:value={baseInput} placeholder="http://127.0.0.1:4319" aria-invalid={!isLoopbackBase(baseInput)} />
+				<p class="text-xs text-muted-foreground">Loopback port 4319 only, matching the desktop CSP and HTTP capability.</p>
 			</div>
 			<div class="grid gap-2">
 				<Label for="pair-payload">qr_payload from the laptop (optional if session id and secret are filled)</Label>

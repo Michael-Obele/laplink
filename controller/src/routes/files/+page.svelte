@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { Button, Card, Checkbox, List, ListItem, Progress, Select, SelectOption, Snackbar } from 'material/svelte';
+	import { Button, Card, Checkbox, Dialog, Progress, Select, SelectOption, Snackbar, TextField } from 'material/svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import { apiUrl, apiRequest, errorMessage } from '#lib/api.ts';
 	import { formatBytes, formatClock } from '#lib/format.ts';
@@ -30,6 +30,12 @@
 	let transfers = $state<TransferRecord[]>([]);
 	let preview = $state<Preview | null>(null);
 	let picker: HTMLInputElement | null = null;
+	let mkdirOpen = $state(false);
+	let mkdirName = $state('');
+	let renameTarget = $state<FileEntry | null>(null);
+	let renameName = $state('');
+	let mkdirError = $state('');
+	let renameError = $state('');
 
 	interface OpfsFile {
 		getFile(): Promise<{ arrayBuffer(): Promise<ArrayBuffer> }>;
@@ -287,6 +293,40 @@
 		lastTrash = null;
 		await browse();
 	}
+
+	async function createFolder(): Promise<void> {
+		const name = mkdirName.trim();
+		if (!writable || !rootId || !name) return;
+		busy = true;
+		mkdirError = '';
+		const result = await apiRequest('/files/mkdir', {
+			method: 'POST', token: session.token, body: { root_id: rootId, path: wirePath(name) }
+		});
+		busy = false;
+		if (!result.ok) { mkdirError = errorMessage(result.code, result.message); return; }
+		mkdirOpen = false;
+		mkdirName = '';
+		tell(`Created folder ${name}.`);
+		await browse();
+	}
+
+	async function renameEntry(): Promise<void> {
+		const target = renameTarget;
+		const name = renameName.trim();
+		if (!writable || !rootId || !target || !name) return;
+		busy = true;
+		renameError = '';
+		const result = await apiRequest('/files/rename', {
+			method: 'POST', token: session.token,
+			body: { root_id: rootId, from: wirePath(target.name), to: wirePath(name) }
+		});
+		busy = false;
+		if (!result.ok) { renameError = errorMessage(result.code, result.message); return; }
+		renameTarget = null;
+		renameName = '';
+		tell(`Renamed ${target.name} to ${name}.`);
+		await browse();
+	}
 </script>
 
 <div class="space-y-4">
@@ -325,6 +365,9 @@
 					>{part}</button>
 				{/each}
 				<span class="ml-auto ll-tabular text-label-medium text-on-surface-variant">{total} entries</span>
+				<Button variant="outlined" size="m" onclick={() => { mkdirOpen = true; mkdirName = ''; mkdirError = ''; }} disabled={busy || !writable || !rootId}>
+					New folder
+				</Button>
 			</nav>
 
 			{#if errorText}<Notice tone="error" message={errorText} />{/if}
@@ -342,11 +385,18 @@
 				{/if}
 
 				{#if folders.length > 0}
-					<List ariaLabel="Folders" onactivate={(event) => { dir = wirePath(String(event.detail.value)); cursor = null; void browse(); }}>
+					<div class="space-y-2">
 						{#each folders as entry (entry.name)}
-							<ListItem value={entry.name} headline={`${entry.name}/`} supportingText="Folder · {formatClock(entry.mtime_ms)}" leadingIcon={icons.folder} trailingText="Open" />
+							<Card variant="filled" headline={`${entry.name}/`} subhead={`Folder · ${formatClock(entry.mtime_ms)}`}>
+								{#snippet actions()}
+									<Button variant="text" size="m" onclick={() => { dir = wirePath(entry.name); cursor = null; void browse(); }}>Open</Button>
+									{#if writable}
+										<Button variant="text" size="m" onclick={() => { renameTarget = entry; renameName = entry.name; renameError = ''; }}>Rename</Button>
+									{/if}
+								{/snippet}
+							</Card>
 						{/each}
-					</List>
+					</div>
 				{/if}
 
 				{#if files.length > 0}
@@ -356,7 +406,10 @@
 								{#snippet actions()}
 									<Button variant="text" size="m" onclick={() => openPreview(entry)}>Preview</Button>
 									<Button variant="outlined" size="m" onclick={() => download(entry)}>Download</Button>
-									{#if writable}<Button variant="text" size="m" onclick={() => trash(entry)}>Trash</Button>{/if}
+									{#if writable}
+										<Button variant="text" size="m" onclick={() => { renameTarget = entry; renameName = entry.name; renameError = ''; }}>Rename</Button>
+										<Button variant="text" size="m" onclick={() => trash(entry)}>Trash</Button>
+									{/if}
 								{/snippet}
 							</Card>
 						{/each}
@@ -378,7 +431,7 @@
 		<div class="space-y-2">
 			<Checkbox bind:checked={overwrite} label="Overwrite existing file" disabled={!writable || busy} />
 			<input bind:this={picker} type="file" class="hidden" onchange={chooseFile} />
-			{#if !writable}<Notice tone="warning" message="Read-only root: uploads and trash are refused." />{/if}
+			{#if !writable}<Notice tone="warning" message="Read-only root: new folders, uploads, rename and trash are refused." />{/if}
 			{#if busy}
 				<Progress indeterminate ariaLabel="Upload in progress" />
 			{/if}
@@ -453,5 +506,37 @@
 		</Card>
 	{/if}
 </div>
+
+<Dialog
+	open={mkdirOpen}
+	onclose={() => { mkdirOpen = false; mkdirName = ''; mkdirError = ''; }}
+	headline="New folder"
+	subtitle={`Created inside ${rootId || 'root'}${dir ? '/' + dir : ''}.`}
+>
+	<div class="space-y-2">
+		<TextField label="Folder name" bind:value={mkdirName} supportingText="A single folder name inside the current directory." />
+		{#if mkdirError}<Notice tone="error" message={mkdirError} />{/if}
+	</div>
+	{#snippet actions()}
+		<Button variant="text" size="m" onclick={() => { mkdirOpen = false; mkdirName = ''; mkdirError = ''; }}>Cancel</Button>
+		<Button size="m" loading={busy} disabled={busy || !writable || !mkdirName.trim()} onclick={createFolder}>Create folder</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	open={renameTarget !== null}
+	onclose={() => { renameTarget = null; renameName = ''; renameError = ''; }}
+	headline="Rename entry"
+	subtitle={renameTarget ? `New name for ${renameTarget.name}.` : ''}
+>
+	<div class="space-y-2">
+		<TextField label="New name" bind:value={renameName} supportingText="Use a name that does not already exist here." />
+		{#if renameError}<Notice tone="error" message={renameError} />{/if}
+	</div>
+	{#snippet actions()}
+		<Button variant="text" size="m" onclick={() => { renameTarget = null; renameName = ''; renameError = ''; }}>Cancel</Button>
+		<Button size="m" loading={busy} disabled={busy || !writable || !renameName.trim()} onclick={renameEntry}>Rename</Button>
+	{/snippet}
+</Dialog>
 
 <Snackbar open={noticeOpen} onclose={() => (noticeOpen = false)} message={notice} duration="long" dismissible />

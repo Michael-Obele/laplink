@@ -11,6 +11,7 @@ agent/static/
 tools/
 packaging/dist/
 .swarm-b/
+.whole-product/
 *.jks
 *.keystore
 .env*
