@@ -173,6 +173,15 @@ settings report `not_configured`; change a root without syncing and
 they report the named drift state instead of silently serving the old
 mapping. Exact checklist: ACCEPTANCE.md.
 
+## Downloads
+
+The source is at `https://github.com/Michael-Obele/laplink`. Unsigned
+builds are on the releases page at
+`https://github.com/Michael-Obele/laplink/releases`: the compiled Linux
+agent binary, the static app bundle it serves, and the Android debug APK
+(Android only, no iOS build). Build from source for daily use; unsigned
+artifacts are for local trials.
+
 ## Support statement
 
 Linux is the verified target: the metric readers use Linux kernel
