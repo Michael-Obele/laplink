@@ -55,7 +55,7 @@
 
 	function saveConnection(): void {
 		if (!isAgentBase(baseInput)) {
-			errorText = 'Base URL must be a Tailscale HTTPS MagicDNS address (https://<node>.<tailnet>.ts.net) or loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319) for local development, matching the desktop CSP.';
+			errorText = 'Base URL must be a Tailscale HTTPS MagicDNS address (https://<node>.<tailnet>.ts.net, optional port) or loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319) for local development, matching the desktop CSP.';
 			return;
 		}
 		session.base = updateBase(baseInput);
@@ -96,7 +96,7 @@
 					<div class="grid gap-2">
 						<Label for="settings-base">Base URL</Label>
 						<Input id="settings-base" bind:value={baseInput} placeholder="https://<node>.<tailnet>.ts.net" aria-invalid={!isAgentBase(baseInput)} />
-						<p class="text-xs text-muted-foreground">Normal path: your laptop's Tailscale HTTPS MagicDNS URL (https://...ts.net), which works away from home on your tailnet. Loopback http://127.0.0.1:4319 or http://localhost:4319 is local dev only. The desktop CSP and HTTP capability refuse other hosts.</p>
+						<p class="text-xs text-muted-foreground">Normal path: your laptop's Tailscale HTTPS MagicDNS URL (https://...ts.net), which works away from home on your tailnet; a private Serve URL may include an explicit port such as :8443. Loopback http://127.0.0.1:4319 or http://localhost:4319 is local dev only. The desktop CSP and HTTP capability refuse other hosts.</p>
 					</div>
 					<div class="grid gap-2">
 						<Label for="settings-token">Device token</Label>

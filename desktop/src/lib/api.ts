@@ -36,8 +36,9 @@ export function storeValue(key: keyof typeof KEYS, value: string | null): void {
 }
 
 // The Tauri CSP and HTTP capability pin the agent to Tailscale HTTPS MagicDNS
-// (*.ts.net) for normal use and loopback port 4319 for local development.
-// Refuse any other base so the UI cannot silently diverge from that config.
+// (*.ts.net, default 443 or an explicit private Serve port such as 8443) for
+// normal use and loopback port 4319 for local development. Refuse any other
+// base so the UI cannot silently diverge from that config.
 const TAILSCALE_HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+ts\.net$/i;
 
 export function isAgentBase(value: string): boolean {
@@ -46,7 +47,11 @@ export function isAgentBase(value: string): boolean {
 		if (url.pathname !== '/' && url.pathname !== '') return false;
 		if (url.search || url.hash || url.username || url.password) return false;
 		if (url.protocol === 'https:') {
-			return (url.port === '' || url.port === '443') && TAILSCALE_HOST_RE.test(url.hostname);
+			if (url.port !== '') {
+				const port = Number(url.port);
+				if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+			}
+			return TAILSCALE_HOST_RE.test(url.hostname);
 		}
 		if (url.protocol === 'http:') {
 			return url.port === '4319' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');

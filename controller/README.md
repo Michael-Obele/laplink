@@ -21,9 +21,10 @@ bun run preview    # serve build/ locally for a smoke check
 
 The normal flow is to scan the QR code or paste the `qr_payload` line printed by
 `laplink admin pair start` on the laptop (Pair destination). That payload carries
-`app_url`, an HTTPS Tailscale MagicDNS address ending in `.ts.net`, and Pair
-sets the base to it when the current base is empty, still the default, or a
-loopback URL. The phone then reaches the agent over the internet on the same
+`app_url`, the private Tailscale Serve HTTPS MagicDNS address ending in `.ts.net`
+and optionally including an explicit port (the public Funnel serves another app),
+and Pair sets the base to it when the current base is empty, still the default,
+or a loopback URL. The phone then reaches the agent over the internet on the same
 tailnet, away from home. A deliberately custom HTTPS base is preserved.
 
 Loopback (`http://127.0.0.1:4319` or `http://localhost:4319`) is valid only for
@@ -50,8 +51,9 @@ cd android && ./gradlew assembleDebug   # APK at android/app/build/outputs/apk/d
 
 In the wrapped app, scan the QR code from `laplink admin pair start` or paste
 its `qr_payload` on the Pair destination. Pair uses the payload's `app_url`
-Tailscale HTTPS address and saves it as `laplink_base`, so the app works away
-from home over the internet on the same tailnet. With nothing saved, the base
+private Tailscale Serve HTTPS address (which may include a port) and saves it as
+`laplink_base`, so the app works away from home over the internet on the same
+tailnet. With nothing saved, the base
 falls back to the bundled app origin, which cannot reach the agent. Because
 mixed content is off (`allowMixedContent: false` in `capacitor.config.ts`), the
 saved base must be HTTPS; a loopback address works only for local development

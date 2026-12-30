@@ -62,6 +62,40 @@ function failClosed(row: AuditRow, mutation: () => void): void {
   catch { die("audit_unavailable", "audit insert failed; command made no change"); }
 }
 
+// Private Tailscale Serve entry pointing at the agent's loopback listener.
+// `tailscale serve status --json` keys Web by "<host>:<port>" (no port means
+// 443); AllowFunnel marks public Funnel entries as true. Any probe failure is
+// non-fatal: callers fall back to the MagicDNS name from `tailscale status`.
+function serveAppUrl(program: string | null, port: number): string | null {
+  if (!program) return null;
+  try {
+    const proc = Bun.spawnSync([program, "serve", "status", "--json"], {
+      stdout: "pipe", stderr: "pipe", timeout: 2_000,
+    });
+    if (proc.exitCode !== 0) return null;
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(proc.stdout));
+    const status = parsed as {
+      Web?: Record<string, { Handlers?: Record<string, { Proxy?: unknown }> }>;
+      AllowFunnel?: Record<string, unknown>;
+    };
+    const web = status?.Web;
+    if (!web || typeof web !== "object") return null;
+    const allowFunnel = status.AllowFunnel && typeof status.AllowFunnel === "object" ? status.AllowFunnel : {};
+    const targets = new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
+    const hostPort = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[1-9]\d{0,4})?$/i;
+    const matches = Object.keys(web)
+      .filter((key) => allowFunnel[key] !== true && hostPort.test(key))
+      .filter((key) => {
+        const proxy = web[key]?.Handlers?.["/"]?.Proxy;
+        return typeof proxy === "string" && targets.has(proxy);
+      })
+      .sort();
+    return matches.length ? `https://${matches[0]}` : null;
+  } catch {
+    return null;
+  }
+}
+
 try {
   const group = positional[0] ?? "help";
   const command = positional[1] ?? "help";
@@ -106,14 +140,18 @@ try {
       { device_id: null, path: sessionId, action: "pair_start", bytes: 0, result: "ok", created_at: now() },
       () => store.createPairing(sessionId, secret, code, config.pairing_ttl_seconds * 1000),
     );
-    // MagicDNS name from tailscale status --json, never hardcoded or guessed.
-    // LAPLINK_TAILSCALE_PROGRAM is the injectable seam for tests and custom installs.
+    // Private Serve host:port first, then MagicDNS name from tailscale status
+    // --json; never hardcoded or guessed. LAPLINK_TAILSCALE_PROGRAM is the
+    // injectable seam for tests and custom installs.
+    const port = Number(process.env.LAPLINK_PORT) || 4319;
     const tailscaleProgram = process.env.LAPLINK_TAILSCALE_PROGRAM !== undefined
       ? (process.env.LAPLINK_TAILSCALE_PROGRAM || null)
       : resolveProgram("tailscale");
-    const hint = new HostHintResolver(tailscaleProgram).resolve();
-    const appUrl = hint.host ? `https://${hint.host}` : null;
-    const port = Number(process.env.LAPLINK_PORT) || 4319;
+    let appUrl = serveAppUrl(tailscaleProgram, port);
+    if (!appUrl) {
+      const hint = new HostHintResolver(tailscaleProgram).resolve();
+      if (hint.host) appUrl = `https://${hint.host}`;
+    }
     const payload: Record<string, unknown> = { session_id: sessionId, secret, address: "127.0.0.1", port };
     if (appUrl) payload.app_url = appUrl;
     const payloadJson = JSON.stringify(payload);
@@ -121,7 +159,7 @@ try {
     console.log(`code: ${code}`);
     console.log(`secret: ${secret}`);
     if (appUrl) console.log(`app_url: ${appUrl}`);
-    else console.error("hint: Tailscale Serve is needed for remote pairing (tailscale serve --bg --https=443 http://127.0.0.1:4319)");
+    else console.error("hint: Tailscale Serve is needed for remote pairing (serve the local agent over HTTPS with tailscale serve)");
     console.log(`qr_payload: ${payloadJson}`);
     // Scannable terminal QR for the exact qr_payload string above.
     try {

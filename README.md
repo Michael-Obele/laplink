@@ -74,10 +74,14 @@ You need Bun. From a checkout of this repo:
    ```
 
 5. Reach the app from the phone. Publish loopback 4319 on your tailnet
-   with Tailscale Serve (tailnet only, never Funnel):
+   with Tailscale Serve (tailnet only, never Funnel). Use port 443 when it
+   is free, or a separate private Serve port when another public Funnel
+   already uses 443 on this node:
 
    ```
    tailscale serve --bg --https=443 http://127.0.0.1:4319
+   # or, keeping an existing Funnel on 443:
+   tailscale serve --bg --https=8443 http://127.0.0.1:4319
    ```
 
    Read the MagicDNS name from `tailscale status --json` (`Self.DNSName`)

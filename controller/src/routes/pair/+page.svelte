@@ -14,11 +14,19 @@
 	const eyeOffIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2"/><path d="M6.6 6.6C3.7 8.5 2 12 2 12s3.6 7 10 7c1.6 0 3-.4 4.3-1"/><path d="m2 2 20 20"/></svg>';
 	const qrIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M20 14v3"/><path d="M14 20h3"/><path d="M20 20h1"/></svg>';
 
-	// MagicDNS HTTPS URL printed by laplink admin pair start as app_url.
-	const APP_URL_RE = /^https:\/\/[a-z0-9.-]+\.ts\.net$/;
+	// Private Tailscale Serve HTTPS URL printed by laplink admin pair start as
+	// app_url. The MagicDNS host may include an explicit port (1-65535).
+	const APP_URL_RE = /^https:\/\/[a-z0-9.-]+\.ts\.net(?::([1-9]\d{0,4}))?$/;
+	const MAX_APP_URL_PORT = 65535;
 	const LOOPBACK_BASE_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/;
 	const APP_URL_NOTICE =
-		'Pairing payload app_url must be an HTTPS Tailscale MagicDNS address ending in .ts.net, with no userinfo, path or query. Your current base URL and session fields were kept.';
+		'Pairing payload app_url must be an HTTPS Tailscale MagicDNS address ending in .ts.net (optional port 1-65535), with no userinfo, path, query or hash. Your current base URL and session fields were kept.';
+
+	function isAllowedAppUrl(value: string): boolean {
+		const match = APP_URL_RE.exec(value);
+		if (!match) return false;
+		return match[1] === undefined || Number(match[1]) <= MAX_APP_URL_PORT;
+	}
 
 	function isReplaceableBase(value: string): boolean {
 		return !value || value === 'https://localhost' || LOOPBACK_BASE_RE.test(value);
@@ -183,7 +191,7 @@
 			}
 			let appUrl: string | null = null;
 			if (parsed.app_url !== undefined) {
-				if (typeof parsed.app_url !== 'string' || !APP_URL_RE.test(parsed.app_url)) {
+				if (typeof parsed.app_url !== 'string' || !isAllowedAppUrl(parsed.app_url)) {
 					tell(APP_URL_NOTICE);
 					return false;
 				}
@@ -312,7 +320,7 @@
 
 <div class="space-y-4">
 	<Card variant="filled" headline="Pair this device">
-		<p class="mb-4 text-body-medium text-on-surface-variant">On the laptop run laplink admin pair start, then scan its QR code or paste its qr_payload line here. The payload carries an HTTPS Tailscale MagicDNS address so this app works away from home over the internet on the same tailnet. The six-digit code is confirmed at the PC terminal; scopes are granted there only.</p>
+		<p class="mb-4 text-body-medium text-on-surface-variant">On the laptop run laplink admin pair start, then scan its QR code or paste its qr_payload line here. The payload carries the private Tailscale Serve HTTPS address (which may include an explicit port) so this app works away from home over the internet on the same tailnet. The six-digit code is confirmed at the PC terminal; scopes are granted there only.</p>
 		{#snippet headerAction()}
 			<span
 				class="rounded-pill px-3 py-1 text-label-medium font-medium"
@@ -361,7 +369,7 @@
 			<TextField
 				label="Agent base URL"
 				bind:value={baseUrl}
-				supportingText="Stored in localStorage as laplink_base. The qr_payload app_url fills this with the Tailscale HTTPS address; loopback is only for local development."
+				supportingText="Stored in localStorage as laplink_base. The qr_payload app_url fills this with the private Tailscale Serve HTTPS address; loopback is only for local development."
 			/>
 			{#if message}<Notice tone={stage === 'dead' ? 'error' : 'info'} message={message} />{/if}
 		</div>
