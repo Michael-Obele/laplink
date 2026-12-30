@@ -1,15 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as Card from '#lib/components/ui/card/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import { goto } from '$app/navigation';
+	import { Button, Card, Checkbox, List, ListItem, Progress, Select, SelectOption, Snackbar } from 'material/svelte';
+	import Notice from '#lib/components/Notice.svelte';
 	import { apiUrl, apiRequest, errorMessage } from '#lib/api.ts';
 	import { formatBytes, formatClock } from '#lib/format.ts';
 	import { loadRoots } from '#lib/roots.ts';
 	import { hydrateSession, session } from '#lib/session.svelte.ts';
 	import { loadTransfers, saveTransfer, type TransferRecord } from '#lib/db.ts';
 	import { Sha256 } from '#lib/sha256.ts';
+	import { icons } from '#lib/nav.ts';
 	import type { FileEntry, FileList, UploadState } from '#lib/types.ts';
 
 	const CHUNK = 4 * 1024 * 1024;
@@ -23,6 +23,8 @@
 	let total = $state(0);
 	let errorText = $state('');
 	let notice = $state('');
+	let noticeOpen = $state(false);
+	let browsing = $state(true);
 	let busy = $state(false);
 	let overwrite = $state(false);
 	let transfers = $state<TransferRecord[]>([]);
@@ -54,6 +56,13 @@
 
 	const writable = $derived(roots.find((root) => root.id === rootId)?.writable ?? false);
 	const path = $derived(dir);
+	const folders = $derived(entries.filter((entry) => entry.type === 'dir'));
+	const files = $derived(entries.filter((entry) => entry.type !== 'dir'));
+
+	function tell(message: string): void {
+		notice = message;
+		noticeOpen = true;
+	}
 
 	function wirePath(name: string): string {
 		return dir ? `${dir}/${name}` : name;
@@ -65,12 +74,14 @@
 	}
 
 	async function browse(nextCursor: string | null = null): Promise<void> {
-		if (!rootId) { errorText = 'Add a root id in Settings first.'; return; }
+		if (!rootId) { browsing = false; errorText = 'Add a root id in Settings first.'; return; }
+		browsing = true;
 		errorText = '';
 		const query = new URLSearchParams({ root_id: rootId, limit: '100' });
 		if (dir) query.set('path', dir);
 		if (nextCursor) query.set('cursor', nextCursor);
 		const result = await apiRequest<FileList>(`/files?${query}`, { token: session.token });
+		browsing = false;
 		if (!result.ok) { errorText = errorMessage(result.code, result.message); entries = []; return; }
 		entries = nextCursor ? [...entries, ...(result.data?.entries ?? [])] : result.data?.entries ?? [];
 		total = result.data?.total_count ?? 0;
@@ -140,7 +151,7 @@
 		const quotaError = await quotaCheck(file.size);
 		if (quotaError) { errorText = quotaError; return; }
 		busy = true;
-		notice = `Staging ${file.name} in OPFS.`;
+		tell(`Staging ${file.name} in OPFS.`);
 		try {
 			const stageId = crypto.randomUUID();
 			const chunks = Math.ceil(file.size / CHUNK);
@@ -148,7 +159,7 @@
 				const slice = file.slice(index * CHUNK, Math.min(file.size, (index + 1) * CHUNK));
 				await stageChunk(stageId, index, new Uint8Array(await slice.arrayBuffer()));
 			}
-			notice = `Computing SHA-256 for ${file.name}.`;
+			tell(`Computing SHA-256 for ${file.name}.`);
 			const hash = await digestStaged(stageId, chunks);
 			const opened = await apiRequest<{ id: string; chunk_size: number }>('/files/uploads', {
 				method: 'POST', token: session.token,
@@ -168,7 +179,7 @@
 				if (received.includes(index)) continue;
 				const bytes = await readChunk(stageId, index);
 				if (!bytes) { errorText = `Staged chunk ${index} is missing. Re-select the file to start again.`; return; }
-				notice = `Sending chunk ${index + 1} of ${chunks} for ${file.name}.`;
+				tell(`Sending chunk ${index + 1} of ${chunks} for ${file.name}.`);
 				const failure = await putChunk(id, index, bytes);
 				if (failure) { errorText = failure; return; }
 			}
@@ -177,7 +188,7 @@
 			transfer.status = 'done';
 			await saveTransfer(transfer);
 			transfers = await loadTransfers();
-			notice = `${file.name} uploaded.`;
+			tell(`${file.name} uploaded.`);
 			await browse();
 		} catch (err) {
 			errorText = err instanceof Error ? err.message : 'Upload failed.';
@@ -206,7 +217,7 @@
 			if (received.includes(index)) continue;
 			const bytes = await readChunk(transfer.stage_id, index);
 			if (!bytes) { errorText = `Staged chunk ${index} is missing in this browser.`; busy = false; return; }
-			notice = `Resuming chunk ${index + 1} of ${transfer.chunks}.`;
+			tell(`Resuming chunk ${index + 1} of ${transfer.chunks}.`);
 			const failure = await putChunk(transfer.id, index, bytes);
 			if (failure) { errorText = failure; busy = false; return; }
 		}
@@ -214,7 +225,7 @@
 		if (!done.ok) { errorText = errorMessage(done.code, done.message); busy = false; return; }
 		transfer.status = 'done'; await saveTransfer(transfer);
 		transfers = await loadTransfers();
-		notice = `${transfer.name} resumed and committed.`;
+		tell(`${transfer.name} resumed and committed.`);
 		busy = false;
 		await browse();
 	}
@@ -228,7 +239,7 @@
 		const anchor = document.createElement('a');
 		anchor.href = url; anchor.download = entry.name; anchor.click();
 		setTimeout(() => URL.revokeObjectURL(url), 5000);
-		notice = 'Downloaded from the laptop. No download bytes are staged locally.';
+		tell('Downloaded from the laptop. No download bytes are staged locally.');
 	}
 
 	async function openPreview(entry: FileEntry): Promise<void> {
@@ -264,118 +275,183 @@
 		if (!result.ok || !result.data) { errorText = errorMessage(result.code, result.message); return; }
 		lastTrash = { id: result.data.id, root_id: rootId, name: entry.name };
 		localStorage.setItem(TRASH_KEY, JSON.stringify(lastTrash));
-		notice = `${entry.name} moved to the root trash.`;
+		tell(`${entry.name} moved to the root trash.`);
 		await browse();
 	}
 	async function restore(): Promise<void> {
 		if (!lastTrash) return;
 		const result = await apiRequest('/files/restore', { method: 'POST', token: session.token, body: { id: lastTrash.id } });
 		if (!result.ok) { errorText = errorMessage(result.code, result.message); return; }
-		notice = `${lastTrash.name} restored.`;
+		tell(`${lastTrash.name} restored.`);
 		localStorage.removeItem(TRASH_KEY);
 		lastTrash = null;
 		await browse();
 	}
 </script>
 
-<Card.Root>
-	<Card.Header>
-		<div><Card.Title>Files</Card.Title><Card.Description>Browse allowlisted roots. Root ids come from the local Settings fields.</Card.Description></div>
-		<Badge variant={writable ? 'default' : 'outline'}>{writable ? 'writable root' : 'read-only root'}</Badge>
-	</Card.Header>
-	<Card.Content class="space-y-3">
-		<div class="flex flex-wrap items-center gap-2">
-			<label class="text-xs font-medium text-slate-400" for="files-root">Root</label>
-			<select id="files-root" bind:value={rootId} onchange={() => chooseRoot(rootId)} class="h-9 rounded-md border border-slate-700 bg-slate-900 px-2 text-sm">
-				{#each roots as root (root.id)}<option value={root.id}>{root.id}{root.writable ? ' (write)' : ' (read)'}</option>{/each}
-			</select>
-			{#if roots.length === 0}<a class="text-xs text-sky-400 underline" href="/settings">Add root ids in Settings</a>{/if}
-		</div>
+<div class="space-y-4">
+	<Card variant="outlined" headline="Files">
+		{#snippet headerAction()}
+			<span
+				class="rounded-pill px-3 py-1 text-label-medium font-medium"
+				class:bg-primary-container={writable}
+				class:text-on-primary-container={writable}
+				class:bg-surface-container-highest={!writable}
+				class:text-on-surface-variant={!writable}
+			>{writable ? 'writable root' : 'read-only root'}</span>
+		{/snippet}
 
-		<div class="flex flex-wrap items-center gap-1 text-xs text-slate-400">
-			<button type="button" class="underline" onclick={() => { dir = ''; void browse(); }}>{rootId || 'root'}</button>
-			{#each dir.split('/').filter(Boolean) as part, index (index)}
-				<span>/</span>
-				<button type="button" class="underline" onclick={() => { dir = dir.split('/').filter(Boolean).slice(0, index + 1).join('/'); void browse(); }}>{part}</button>
-			{/each}
-			<span class="ml-auto font-mono text-[10px] text-slate-500">{total} entries</span>
-		</div>
+		<p class="mb-4 text-body-medium text-on-surface-variant">Browse allowlisted roots. Root ids come from the local Settings fields.</p>
+		{#if roots.length === 0}
+			<Notice tone="warning" message="No root ids configured." />
+			<div class="mt-2"><Button size="m" onclick={() => goto('/settings')}>Add root ids in Settings</Button></div>
+		{/if}
 
-		{#if errorText}<p class="rounded-md border border-red-900 bg-red-950/30 p-2 text-xs text-red-200">{errorText}</p>{/if}
-		{#if notice}<p class="rounded-md border border-emerald-900 bg-emerald-950/30 p-2 text-xs text-emerald-200">{notice}</p>{/if}
+		<div class="space-y-4">
+			<Select bind:value={rootId} variant="outlined" label="Root" supportingText="Roots are local to this browser." onchange={() => chooseRoot(rootId)}>
+				{#each roots as root (root.id)}
+					<SelectOption value={root.id}>{root.id}{root.writable ? ' (write)' : ' (read)'}</SelectOption>
+				{/each}
+			</Select>
 
-		<div class="overflow-x-auto rounded-lg border border-slate-800">
-			<table class="w-full text-left text-xs">
-				<thead class="bg-slate-900 text-[10px] uppercase tracking-wide text-slate-500"><tr><th class="px-3 py-2">Name</th><th class="px-3 py-2">Size</th><th class="px-3 py-2">Modified</th><th class="px-3 py-2 text-right">Actions</th></tr></thead>
-				<tbody>
-					{#if dir}<tr class="border-t border-slate-800"><td class="px-3 py-1.5" colspan="4"><button type="button" class="text-sky-400 underline" onclick={() => { dir = parentPath(); void browse(); }}>.. parent folder</button></td></tr>{/if}
-					{#each entries as entry (entry.name)}
-						<tr class="border-t border-slate-800/70 hover:bg-slate-900/60">
-							<td class="px-3 py-1.5">
-								{#if entry.type === 'dir'}
-									<button type="button" class="text-sky-300 underline" onclick={() => { dir = wirePath(entry.name); cursor = null; void browse(); }}>{entry.name}/</button>
-								{:else}
-									<button type="button" class="text-slate-200 underline decoration-slate-600" onclick={() => openPreview(entry)}>{entry.name}</button>
-								{/if}
-							</td>
-							<td class="px-3 py-1.5 font-mono text-slate-400">{entry.type === 'dir' ? 'folder' : formatBytes(entry.size)}</td>
-							<td class="px-3 py-1.5 font-mono text-slate-500">{formatClock(entry.mtime_ms)}</td>
-							<td class="px-3 py-1.5">
-								<div class="flex flex-wrap justify-end gap-1.5">
-									{#if entry.type === 'file'}
-										<Button size="sm" variant="ghost" onclick={() => download(entry)}>Download</Button>
-										<Button size="sm" variant="ghost" onclick={() => openPreview(entry)}>Preview</Button>
-										{#if writable}<Button size="sm" variant="ghost" onclick={() => trash(entry)}>Trash</Button>{/if}
-									{/if}
-								</div>
-							</td>
-						</tr>
-					{:else}
-						<tr><td class="px-3 py-4 text-center text-slate-500" colspan="4">No entries in this folder.</td></tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		{#if cursor}<Button size="sm" variant="outline" onclick={() => browse(cursor)}>Load next page</Button>{/if}
+			<nav aria-label="Folder path" class="flex min-h-12 flex-wrap items-center gap-1 rounded-tile bg-surface-container-low px-3 py-2">
+				<button type="button" class="ll-focus min-h-11 rounded-pill px-3 text-body-medium text-primary underline" onclick={() => { dir = ''; void browse(); }}>{rootId || 'root'}</button>
+				{#each dir.split('/').filter(Boolean) as part, index (index)}
+					<span aria-hidden="true" class="text-on-surface-variant">/</span>
+					<button
+						type="button"
+						class="ll-focus min-h-11 rounded-pill px-3 text-body-medium text-primary underline"
+						onclick={() => { dir = dir.split('/').filter(Boolean).slice(0, index + 1).join('/'); void browse(); }}
+					>{part}</button>
+				{/each}
+				<span class="ml-auto ll-tabular text-label-medium text-on-surface-variant">{total} entries</span>
+			</nav>
 
-		<div class="rounded-lg border border-slate-800 bg-slate-950/50 p-3">
-			<div class="flex flex-wrap items-center gap-2">
-				<div><p class="text-xs font-semibold text-slate-200">Upload</p><p class="text-[11px] text-slate-500">4 MiB chunks staged in OPFS, then sent with SHA-256 verification.</p></div>
-				<label class="ml-auto flex items-center gap-1.5 text-[11px] text-slate-400"><input type="checkbox" bind:checked={overwrite} /> Overwrite existing file</label>
-				<input bind:this={picker} type="file" class="hidden" onchange={chooseFile} />
-				<Button size="sm" onclick={() => picker?.click()} disabled={busy || !writable || !rootId}>{busy ? 'Working...' : 'Choose file'}</Button>
-			</div>
-			{#if !writable}<p class="mt-1 text-[11px] text-amber-300">Read-only root: uploads and trash are refused.</p>{/if}
-		</div>
+			{#if errorText}<Notice tone="error" message={errorText} />{/if}
 
-		<div class="rounded-lg border border-slate-800 bg-slate-950/50 p-3">
-			<div class="flex flex-wrap items-center justify-between gap-2">
-				<p class="text-xs font-semibold text-slate-200">Transfer journal</p>
-				<div class="flex gap-2"><Button size="sm" variant="outline" onclick={refreshTransfers}>Refresh</Button>{#if lastTrash && writable}<Button size="sm" variant="outline" onclick={restore}>Restore last trashed</Button>{/if}</div>
-			</div>
-			{#each transfers as transfer (transfer.id)}
-				<div class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2 text-[11px]">
-					<span class="font-mono text-slate-300">{transfer.name} <span class="text-slate-600">{formatBytes(transfer.total_bytes)}</span></span>
-					<span class="flex items-center gap-2"><Badge variant={transfer.status === 'done' ? 'default' : transfer.status === 'failed' ? 'destructive' : 'secondary'}>{transfer.status}</Badge>{#if transfer.status === 'uploading'}<Button size="sm" variant="outline" onclick={() => resume(transfer)} disabled={busy}>Resume</Button>{/if}</span>
+			{#if browsing}
+				<div class="flex items-center gap-3">
+					<Progress variant="circular" indeterminate size={32} ariaLabel="Loading folder" />
+					<span class="text-body-large text-on-surface-variant">Loading folder…</span>
 				</div>
 			{:else}
-				<p class="mt-2 text-[11px] text-slate-500">No transfers in this browser.</p>
-			{/each}
-			<p class="mt-2 text-[10px] text-slate-500">Downloads are fetched fresh over HTTP with the device token. No download byte staging is claimed.</p>
-		</div>
-
-		{#if preview}
-			<div class="rounded-lg border border-slate-700 bg-slate-950 p-3">
-				<div class="flex items-center justify-between gap-2"><p class="text-xs font-semibold text-slate-200">Preview: {preview.name}</p><Button size="sm" variant="ghost" onclick={() => { if (preview?.url) URL.revokeObjectURL(preview.url); preview = null; }}>Close</Button></div>
-				{#if preview.kind === 'refuse'}
-					<p class="mt-2 text-xs text-amber-300">{preview.reason}</p>
-					<div class="mt-2"><Button size="sm" onclick={() => entries.find((entry) => entry.name === preview?.name) && download(entries.find((entry) => entry.name === preview!.name)!)}>Download instead</Button></div>
-				{:else if preview.kind === 'image'}
-					<img src={preview.url} alt={`Thumbnail of ${preview.name}`} class="mt-2 max-h-72 max-w-full rounded border border-slate-800" />
-				{:else}
-					<pre class="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-slate-300">{preview.content}</pre>
+				{#if dir}
+					<div>
+						<Button variant="text" size="m" icon={icons.back} onclick={() => { dir = parentPath(); void browse(); }}>.. parent folder</Button>
+					</div>
 				{/if}
-			</div>
+
+				{#if folders.length > 0}
+					<List ariaLabel="Folders" onactivate={(event) => { dir = wirePath(String(event.detail.value)); cursor = null; void browse(); }}>
+						{#each folders as entry (entry.name)}
+							<ListItem value={entry.name} headline={`${entry.name}/`} supportingText="Folder · {formatClock(entry.mtime_ms)}" leadingIcon={icons.folder} trailingText="Open" />
+						{/each}
+					</List>
+				{/if}
+
+				{#if files.length > 0}
+					<div class="space-y-2">
+						{#each files as entry (entry.name)}
+							<Card variant="filled" headline={entry.name} subhead={`${formatBytes(entry.size)} · ${formatClock(entry.mtime_ms)}`}>
+								{#snippet actions()}
+									<Button variant="text" size="m" onclick={() => openPreview(entry)}>Preview</Button>
+									<Button variant="outlined" size="m" onclick={() => download(entry)}>Download</Button>
+									{#if writable}<Button variant="text" size="m" onclick={() => trash(entry)}>Trash</Button>{/if}
+								{/snippet}
+							</Card>
+						{/each}
+					</div>
+				{/if}
+
+				{#if entries.length === 0}
+					<Notice tone="info" message="No entries in this folder." />
+				{/if}
+				{#if cursor}
+					<Button variant="outlined" size="m" onclick={() => browse(cursor)}>Load next page</Button>
+				{/if}
+			{/if}
+		</div>
+	</Card>
+
+	<Card variant="outlined" headline="Upload">
+		<p class="mb-4 text-body-medium text-on-surface-variant">4 MiB chunks staged in OPFS, then sent with SHA-256 verification.</p>
+		<div class="space-y-2">
+			<Checkbox bind:checked={overwrite} label="Overwrite existing file" disabled={!writable || busy} />
+			<input bind:this={picker} type="file" class="hidden" onchange={chooseFile} />
+			{#if !writable}<Notice tone="warning" message="Read-only root: uploads and trash are refused." />{/if}
+			{#if busy}
+				<Progress indeterminate ariaLabel="Upload in progress" />
+			{/if}
+		</div>
+		{#snippet actions()}
+			<Button size="m" icon={icons.folderUp} onclick={() => picker?.click()} disabled={busy || !writable || !rootId}>
+				{busy ? 'Working...' : 'Choose file'}
+			</Button>
+		{/snippet}
+	</Card>
+
+	<Card variant="outlined" headline="Transfer journal">
+		{#snippet headerAction()}
+			<Button variant="outlined" size="m" icon={icons.refresh} onclick={refreshTransfers}>Refresh</Button>
+		{/snippet}
+		{#if lastTrash && writable}
+			<div class="mb-2"><Button variant="text" size="m" onclick={restore}>Restore last trashed</Button></div>
 		{/if}
-	</Card.Content>
-</Card.Root>
+		{#if transfers.length > 0}
+			<div class="space-y-2">
+				{#each transfers as transfer (transfer.id)}
+					<Card variant="filled" headline={transfer.name} subhead={formatBytes(transfer.total_bytes)}>
+						{#snippet headerAction()}
+							<span
+								class="rounded-pill px-3 py-1 text-label-medium font-medium"
+								class:bg-primary-container={transfer.status === 'done'}
+								class:text-on-primary-container={transfer.status === 'done'}
+								class:bg-error-container={transfer.status === 'failed'}
+								class:text-on-error-container={transfer.status === 'failed'}
+								class:bg-secondary-container={transfer.status === 'uploading'}
+								class:text-on-secondary-container={transfer.status === 'uploading'}
+							>{transfer.status}</span>
+						{/snippet}
+						{#snippet actions()}
+							{#if transfer.status === 'uploading'}
+								<Button variant="outlined" size="m" onclick={() => resume(transfer)} disabled={busy}>Resume</Button>
+							{/if}
+						{/snippet}
+					</Card>
+				{/each}
+			</div>
+		{:else}
+			<Notice tone="info" message="No transfers in this browser." />
+		{/if}
+		<p class="mt-4 text-body-medium text-on-surface-variant">
+			Downloads are fetched fresh over HTTP with the device token. No download byte staging is claimed.
+		</p>
+	</Card>
+
+	{#if preview}
+		<Card variant="filled" headline={`Preview: ${preview.name}`} subhead={preview.kind === 'text' ? 'First 4096 characters' : preview.kind}>
+			{#snippet headerAction()}
+				<Button
+					variant="text"
+					size="m"
+					onclick={() => { if (preview?.url) URL.revokeObjectURL(preview.url); preview = null; }}
+				>Close</Button>
+			{/snippet}
+			{#if preview.kind === 'refuse'}
+				<Notice tone="warning" message={preview.reason ?? 'Preview refused.'} />
+				<div class="mt-2">
+					<Button size="m" onclick={() => {
+						const entry = entries.find((item) => item.name === preview?.name);
+						if (entry) void download(entry);
+					}}>Download instead</Button>
+				</div>
+			{:else if preview.kind === 'image'}
+				<img src={preview.url} alt={`Thumbnail of ${preview.name}`} class="mt-2 max-h-72 max-w-full rounded-tile" />
+			{:else}
+				<pre class="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-body-medium">{preview.content}</pre>
+			{/if}
+		</Card>
+	{/if}
+</div>
+
+<Snackbar open={noticeOpen} onclose={() => (noticeOpen = false)} message={notice} duration="long" dismissible />

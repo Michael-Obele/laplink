@@ -7,17 +7,20 @@ laptop you can type commands into, including `sudo`. Look at the laptop's
 state from the phone, move files, and drive the machine without walking
 back to it.
 
-Laplink is a small Bun service (the agent) on the laptop plus one phone
-app (the controller). The agent binds to loopback only and serves the app
-itself; exposure to the phone is decided outside the agent (Tailscale
-Serve by default, costing $0 setup; see Safety). The phone app is one
-static SvelteKit build: a web app in any browser, wrapped with Capacitor
-as the Android app (Android only, no iOS build exists). SFTP is served by
+Laplink is a small Bun service (the agent) on the laptop plus two clients:
+the phone app (the controller) and a Linux desktop app. The agent binds
+to loopback only and serves the phone app itself; exposure to the phone
+is decided outside the agent (Tailscale Serve by default, costing $0
+setup; see Safety). The phone app is one static SvelteKit build: a web
+app in any browser, wrapped with Capacitor as the Android app (Android
+only, no iOS build exists). The desktop app is a Tauri v2 shell for
+Linux. SFTP is served by
 a separate sidecar on the tailnet port 2222, never through the app path.
 
 - `agent/` the laptop service: metrics stream, file API, terminal, power,
   speed test, pairing, audit log. See `agent/README.md`.
-- `controller/` the phone/browser app. See `controller/README.md`.
+- `controller/` the phone/browser app, built with Material 3 Expressive and wrapped with Capacitor for Android. See `controller/README.md` and `controller/DESIGN.md`.
+- `desktop/` the Linux desktop app: Tauri v2 shell with shadcn-svelte components, talking to the same agent on loopback. See `desktop/README.md` and `desktop/DESIGN.md`.
 - `packaging/` Linux systemd user service: install, uninstall, support.
 - `scripts/journey.ts` scripted local acceptance journey (see
   ACCEPTANCE.md). `ACCEPTANCE.md` scores every promise below against

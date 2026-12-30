@@ -1,0 +1,39 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "color": {
+    "surface": { "$value": "{--mtrl-sys-color-surface}", "$type": "color" },
+    "onSurface": { "$value": "{--mtrl-sys-color-on-surface}", "$type": "color" },
+    "surfaceContainerLow": { "$value": "{--mtrl-sys-color-surface-container-low}", "$type": "color" },
+    "surfaceContainerHigh": { "$value": "{--mtrl-sys-color-surface-container-high}", "$type": "color" },
+    "surfaceContainerHighest": { "$value": "{--mtrl-sys-color-surface-container-highest}", "$type": "color" },
+    "primary": { "$value": "{--mtrl-sys-color-primary}", "$type": "color" },
+    "onPrimary": { "$value": "{--mtrl-sys-color-on-primary}", "$type": "color" },
+    "primaryContainer": { "$value": "{--mtrl-sys-color-primary-container}", "$type": "color" },
+    "onPrimaryContainer": { "$value": "{--mtrl-sys-color-on-primary-container}", "$type": "color" },
+    "secondaryContainer": { "$value": "{--mtrl-sys-color-secondary-container}", "$type": "color" },
+    "onSecondaryContainer": { "$value": "{--mtrl-sys-color-on-secondary-container}", "$type": "color" },
+    "tertiaryContainer": { "$value": "{--mtrl-sys-color-tertiary-container}", "$type": "color" },
+    "onTertiaryContainer": { "$value": "{--mtrl-sys-color-on-tertiary-container}", "$type": "color" },
+    "errorContainer": { "$value": "{--mtrl-sys-color-error-container}", "$type": "color" },
+    "onErrorContainer": { "$value": "{--mtrl-sys-color-on-error-container}", "$type": "color" },
+    "success": { "$value": "{--mtrl-sys-color-success}", "$type": "color" },
+    "onSuccess": { "$value": "{--mtrl-sys-color-on-success}", "$type": "color" },
+    "outlineVariant": { "$value": "{--mtrl-sys-color-outline-variant}", "$type": "color" }
+  },
+  "radius": {
+    "hero": { "$value": "{--mtrl-sys-shape-corner-extra-large}", "$type": "dimension" },
+    "card": { "$value": "{--mtrl-sys-shape-corner-large}", "$type": "dimension" },
+    "tile": { "$value": "{--mtrl-sys-shape-corner-medium}", "$type": "dimension" },
+    "pill": { "$value": "{--mtrl-sys-shape-corner-full}", "$type": "dimension" }
+  },
+  "space": {
+    "1": { "$value": "8px", "$type": "dimension" },
+    "2": { "$value": "16px", "$type": "dimension" },
+    "3": { "$value": "24px", "$type": "dimension" }
+  },
+  "typography": {
+    "hero": { "$value": "{--mtrl-sys-typescale-display-small-font-size}", "$type": "dimension" },
+    "title": { "$value": "{--mtrl-sys-typescale-title-large-font-size}", "$type": "dimension" },
+    "body": { "$value": "{--mtrl-sys-typescale-body-large-font-size}", "$type": "dimension" }
+  }
+}

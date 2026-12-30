@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as Card from '#lib/components/ui/card/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
+	import { goto } from '$app/navigation';
+	import { Button, Card, TextField } from 'material/svelte';
+	import Notice from '#lib/components/Notice.svelte';
 	import { wsUrl } from '#lib/api.ts';
 	import { authFrame, closeFrame, decodeTerminalFrame, inputFrame, KEY_BAR, openFrame, resizeFrame } from '#lib/frames.ts';
 	import { hydrateSession, session } from '#lib/session.svelte.ts';
+	import { icons } from '#lib/nav.ts';
 
 	type Status = 'idle' | 'connecting' | 'live' | 'disconnected' | 'ended' | 'error';
 
@@ -130,73 +130,89 @@
 	const canReattach = $derived(status === 'disconnected' && sessionId.length > 0 && !endReason);
 </script>
 
-<div class="space-y-3">
-	<Card.Root>
-		<Card.Header>
-			<div>
-				<Card.Title>Terminal</Card.Title>
-				<Card.Description>Login shell on the laptop over /ws/terminal. Output is never stored by this app.</Card.Description>
-			</div>
-			<Badge variant={status === 'live' ? 'default' : status === 'error' ? 'destructive' : 'outline'}>{status}</Badge>
-		</Card.Header>
-		<Card.Content class="space-y-2">
-			<p class="rounded-md border border-amber-900/60 bg-amber-950/20 p-2 text-[11px] leading-relaxed text-amber-200/90">
-				Passwords belong only at a sudo prompt. This app never asks for your password.
+<Card variant="outlined" headline="Terminal">
+	{#snippet headerAction()}
+		<span
+			class="rounded-pill px-3 py-1 text-label-medium font-medium"
+			class:bg-primary-container={status === 'live'}
+			class:text-on-primary-container={status === 'live'}
+			class:bg-error-container={status === 'error'}
+			class:text-on-error-container={status === 'error'}
+			class:bg-tertiary-container={status !== 'live' && status !== 'error'}
+			class:text-on-tertiary-container={status !== 'live' && status !== 'error'}
+		>{status}</span>
+	{/snippet}
+
+	<p class="mb-4 text-body-medium text-on-surface-variant">Login shell on the laptop over /ws/terminal. Output is never stored by this app.</p>
+	<Notice tone="warning" message="Passwords belong only at a sudo prompt. This app never asks for your password." />
+
+	{#if !session.token}
+		<div class="mt-4 space-y-2">
+			<Notice tone="info" message="No device token yet. Open pairing first." />
+			<Button size="m" onclick={() => goto('/pair')}>Open pairing</Button>
+		</div>
+	{:else if controlRequired}
+		<div class="mt-4">
+			<Notice tone="error" label="control_required" message="This device cannot open a terminal. The token is valid for read (and possibly write), but the terminal needs the control scope. Scopes are granted only at the PC terminal." />
+			<p class="mt-2 rounded-tile bg-surface-container-high px-4 py-3 font-mono text-body-medium">
+				laplink admin devices confirm {session.deviceId || '<device-id>'} --control
 			</p>
+			<p class="mt-2 text-body-medium text-on-surface-variant">Then reconnect. This app can never widen its own scopes.</p>
+		</div>
+	{/if}
 
-			{#if !session.token}
-				<p class="text-xs text-slate-300">No device token yet. <a class="text-sky-400 underline" href="/pair">Open pairing</a> first.</p>
-			{:else if controlRequired}
-				<div class="rounded-md border border-red-900 bg-red-950/30 p-3 text-xs leading-relaxed text-red-100">
-					<p class="font-semibold">control_required: this device cannot open a terminal.</p>
-					<p class="mt-1 text-red-200/80">
-						The token is valid for read (and possibly write), but the terminal needs the control scope.
-						Scopes are granted only at the PC terminal. On the laptop run:
-					</p>
-					<p class="mt-1 font-mono text-[11px]">laplink admin devices confirm {session.deviceId || '<device-id>'} --control</p>
-					<p class="mt-1 text-red-200/80">Then reconnect. This app can never widen its own scopes.</p>
-				</div>
-			{/if}
+	{#if status === 'error' && !controlRequired}
+		<div class="mt-4"><Notice tone="error" label={errorCode} message={errorText} /></div>
+	{/if}
+	{#if status === 'disconnected'}
+		<div class="mt-4"><Notice tone="warning" message="Shell still running on the laptop for 120 seconds. Reattach replays the output ring." /></div>
+	{/if}
+	{#if status === 'ended'}
+		<div class="mt-4"><Notice tone="info" message={`Session ended: ${endReason || 'unknown reason'}. Open a fresh session to continue.`} /></div>
+	{/if}
 
-			{#if status === 'error' && !controlRequired}
-				<p class="rounded-md border border-red-900 bg-red-950/30 p-2 font-mono text-[11px] text-red-200">{errorCode}: {errorText}</p>
-			{/if}
-			{#if status === 'disconnected'}
-				<p class="rounded-md border border-amber-900/60 bg-amber-950/20 p-2 text-[11px] text-amber-200">
-					Shell still running on the laptop for 120 seconds. Reattach replays the output ring.
-				</p>
-			{/if}
-			{#if status === 'ended'}
-				<p class="rounded-md border border-slate-700 bg-slate-950/60 p-2 text-[11px] text-slate-200">
-					Session ended: {endReason || 'unknown reason'}. Open a fresh session to continue.
-				</p>
-			{/if}
+	<div bind:this={box} class="mt-4 h-[46vh] min-h-56 rounded-tile bg-surface-container-lowest">
+		<pre
+			bind:this={pre}
+			role="log"
+			aria-label="Terminal output"
+			class="h-full overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-body-medium text-on-surface"
+		>{output || (session.token ? 'Terminal idle. Open a session to see shell output here.' : 'Pair this device to open a terminal.')}</pre>
+	</div>
 
-			<div bind:this={box} class="h-[46vh] min-h-56 rounded-lg border border-slate-800 bg-black">
-				<pre bind:this={pre} class="h-full overflow-auto whitespace-pre-wrap break-words p-2 font-mono text-[11px] leading-4 text-slate-200">{output || ' '}</pre>
-			</div>
+	<div class="mt-4 -mx-1 flex gap-2 overflow-x-auto px-1 pb-2">
+		{#each KEY_BAR as key (key.label)}
+			<Button variant="outlined" size="m" onclick={() => sendData(key.data)} disabled={status !== 'live'}>{key.label}</Button>
+		{/each}
+	</div>
 
-			<div class="flex flex-wrap items-center gap-1.5">
-				{#each KEY_BAR as key (key.label)}
-					<Button size="sm" variant="outline" onclick={() => sendData(key.data)} disabled={status !== 'live'}>{key.label}</Button>
-				{/each}
-				<span class="mx-1 text-slate-700">|</span>
-				<Button size="sm" onclick={() => { watchResize(); connect(false); }} disabled={status === 'live' || status === 'connecting'}>{sessionId ? 'New session' : 'Open terminal'}</Button>
-				{#if canReattach}<Button size="sm" variant="outline" onclick={() => connect(true)}>Reattach</Button>{/if}
-				{#if status === 'live'}<Button size="sm" variant="destructive" onclick={closeSession}>Close session</Button>{/if}
-				{#if sessionId}<span class="ml-auto font-mono text-[10px] text-slate-500">{sessionId}</span>{/if}
-			</div>
+	<div class="mt-2 flex flex-wrap gap-2">
+		<Button
+			size="m"
+			icon={icons.terminal}
+			onclick={() => { watchResize(); connect(false); }}
+			disabled={status === 'live' || status === 'connecting' || !session.token}
+		>{sessionId ? 'New session' : 'Open terminal'}</Button>
+		{#if canReattach}<Button variant="outlined" size="m" onclick={() => connect(true)}>Reattach</Button>{/if}
+		{#if status === 'live'}
+			<Button variant="outlined" size="m" icon={icons.close} onclick={closeSession}>Close session</Button>
+		{/if}
+	</div>
 
-			<form class="flex gap-2" onsubmit={(event) => { event.preventDefault(); sendLine(); }}>
-				<Input
-					bind:value={line}
-					placeholder="Type a command and press Enter. No password field exists here; sudo asks in the terminal itself."
-					ariaLabel="Terminal input"
-					disabled={status !== 'live'}
-				/>
-				<Button type="submit" size="sm" disabled={status !== 'live'}>Send</Button>
-			</form>
-			<p class="text-[10px] text-slate-500">Cols and rows follow this box via ResizeObserver. Ctrl-C, Ctrl-Z, Tab, Esc and arrows travel as input bytes.</p>
-		</Card.Content>
-	</Card.Root>
-</div>
+	{#if sessionId}
+		<p class="mt-2 font-mono text-label-medium text-on-surface-variant">Session {sessionId}</p>
+	{/if}
+
+	<form class="mt-4 flex items-end gap-2" onsubmit={(event) => { event.preventDefault(); sendLine(); }}>
+		<div class="min-w-0 flex-1">
+			<TextField
+				label="Command"
+				bind:value={line}
+				enterkeyhint="send"
+				supportingText="No password field exists here; sudo asks in the terminal itself."
+				disabled={status !== 'live'}
+			/>
+		</div>
+		<Button type="submit" size="m" disabled={status !== 'live'}>Send</Button>
+	</form>
+</Card>

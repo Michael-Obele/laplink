@@ -1,17 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { Button, Card, Progress } from 'material/svelte';
+	import Notice from '#lib/components/Notice.svelte';
 	import Sparkline from '#lib/components/Sparkline.svelte';
-	import * as Card from '#lib/components/ui/card/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import { authFrame } from '#lib/frames.ts';
-	import { wsUrl } from '#lib/api.ts';
+	import { apiRequest, errorMessage, wsUrl } from '#lib/api.ts';
 	import { parseStatus } from '#lib/validation.ts';
 	import { appendSamples, loadSamples, loadSnapshot, saveSnapshot, saveSpeedtest } from '#lib/db.ts';
 	import { cacheFromRing, emptyCache, formatAge, learnOffset, mergeSamples, sampleAge, series, type SampleCache } from '#lib/sample-store.ts';
 	import { formatBytes, formatClock, formatDuration, formatPercent, formatRate, reasonText, valueOrReason } from '#lib/format.ts';
 	import { hydrateSession, session } from '#lib/session.svelte.ts';
 	import { chargingLabel, nextLowBatteryDecision, notifyLowLaptopBattery, readPhoneInfo, subscribePhoneInfo, type PhoneInfo } from '#lib/phone.ts';
+	import { icons } from '#lib/nav.ts';
 	import type { StatusSample } from '#lib/types.ts';
 
 	let cache = $state<SampleCache>(emptyCache());
@@ -24,6 +25,16 @@
 	let clock = $state(Date.now());
 	let phone = $state<PhoneInfo | null>(null);
 	let lastEvent = $state<Record<string, unknown> | null>(null);
+	// /ws/metrics broadcasts Sample objects, which carry agent.version and
+	// agent.uptime_seconds but NOT inhibitor or sftp. Those are added only by
+	// GET /status, so fetch and refresh them separately.
+	let statusExtras = $state<{
+		version: string | null;
+		uptimeSeconds: number | null;
+		inhibitor: StatusSample['agent']['inhibitor'] | null;
+		sftp: StatusSample['sftp'] | null;
+		error: string;
+	}>({ version: null, uptimeSeconds: null, inhibitor: null, sftp: null, error: '' });
 
 	let socket: WebSocket | null = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -38,6 +49,28 @@
 		connection = 'reconnecting';
 		session.connection = 'reconnecting';
 		retryTimer = setTimeout(connect, delay);
+	}
+
+	async function loadStatus(): Promise<void> {
+		if (stopped || !session.token) return;
+		const result = await apiRequest<unknown>('/status', { token: session.token });
+		if (!result.ok || !result.data) {
+			statusExtras.error = errorMessage(result.code, result.message);
+			return;
+		}
+		const parsed = parseStatus(result.data);
+		if (!parsed.success) {
+			statusExtras.error = 'status_invalid: ' + (parsed.issues[0]?.message ?? 'invalid agent status');
+			return;
+		}
+		const body = parsed.output;
+		statusExtras = {
+			version: body.agent.version,
+			uptimeSeconds: body.agent.uptime_seconds,
+			inhibitor: body.agent.inhibitor ?? null,
+			sftp: body.sftp ?? body.agent.sftp ?? null,
+			error: ''
+		};
 	}
 
 	function connect(): void {
@@ -73,6 +106,7 @@
 			const parsed = parseStatus(frame);
 			if (!parsed.success) return;
 			const next = parsed.output as unknown as StatusSample;
+			const wasLive = connection === 'live';
 			if (offset === 0) offset = learnOffset(next, Date.now());
 			cache = mergeSamples(cache, [next]);
 			sample = next;
@@ -80,6 +114,8 @@
 			attempt = 0;
 			connection = 'live';
 			session.connection = 'live';
+			// WS auth succeeded: GET /status is the only source of inhibitor and sftp.
+			if (!wasLive) void loadStatus();
 			void appendSamples([next]);
 			void saveSnapshot(next);
 			const decision = nextLowBatteryDecision(next.battery, lowBatteryNotified);
@@ -92,6 +128,7 @@
 
 	onMount(() => {
 		const ticker = setInterval(() => { clock = Date.now(); }, 1000);
+		const statusTicker = setInterval(() => { if (!stopped && connection === 'live') void loadStatus(); }, 30_000);
 		void (async () => {
 			await hydrateSession();
 			cachedSnapshot = await loadSnapshot();
@@ -104,12 +141,16 @@
 			stopped = true;
 			unsubscribePhone?.();
 			clearInterval(ticker);
+			clearInterval(statusTicker);
 			if (retryTimer) clearTimeout(retryTimer);
 			socket?.close();
 		};
 	});
 
 	const shown = $derived(sample ?? cachedSnapshot);
+	const inhibitorState = $derived(statusExtras.inhibitor ?? shown?.agent.inhibitor ?? null);
+	const sftpState = $derived(statusExtras.sftp ?? shown?.sftp ?? shown?.agent.sftp ?? null);
+	const statusMissing = $derived(statusExtras.error ? `unavailable: ${statusExtras.error}` : 'not reported on the metrics stream');
 	const age = $derived(shown ? sampleAge(shown, clock, offset) : null);
 	const retrySeconds = $derived(Math.max(0, Math.ceil((retryAt - clock) / 1000)));
 	const cpuSeries = $derived(series(cache.samples, (s) => s.cpu.percent));
@@ -120,158 +161,174 @@
 </script>
 
 {#if !session.token}
-	<Card.Root>
-		<Card.Header><Card.Title>No device token yet</Card.Title></Card.Header>
-		<Card.Content class="space-y-2 text-sm text-slate-300">
-			<p>Pair this browser with the laptop agent to see live metrics.</p>
-			<Button href="/pair" size="sm">Open pairing</Button>
-		</Card.Content>
-	</Card.Root>
+	<Card variant="filled" headline="Pair this device" subhead="No device token yet">
+		<p class="text-body-large text-on-surface-variant">
+			Pair this phone with the laptop agent to see live battery, network and thermal readings.
+		</p>
+		{#snippet actions()}
+			<Button size="m" icon={icons.pair} onclick={() => goto('/pair')}>Open pairing</Button>
+		{/snippet}
+	</Card>
 {:else}
-	<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+	<div class="grid gap-4 sm:grid-cols-2">
 		<!-- Battery is always the first card and stays above the fold on a phone. -->
-		<Card.Root class="sm:col-span-2 lg:col-span-2 border-sky-900/60 bg-gradient-to-br from-sky-950/40 to-slate-900/70">
-			<Card.Header>
-				<div>
-					<Card.Title>Laptop battery</Card.Title>
-					<Card.Description>Primary power reading, refreshed every 5 seconds</Card.Description>
-				</div>
-				<Badge variant={shown?.battery.plugged ? 'default' : 'outline'}>
-					{valueOrReason(shown?.battery.state, shown?.battery.reasons, 'state')}
-				</Badge>
-			</Card.Header>
-			<Card.Content>
-				<p class="font-mono text-5xl font-semibold tabular-nums tracking-tight text-sky-100">
+		<Card variant="filled" headline="Laptop battery" class="sm:col-span-2">
+			<div class="mb-4 flex flex-wrap items-center gap-2">
+				<p class="text-body-medium text-on-surface-variant">Primary power reading, refreshed every 5 seconds</p>
+				<span
+					class="rounded-pill px-3 py-1 text-label-medium font-medium"
+					class:bg-primary-container={shown?.battery.plugged}
+					class:text-on-primary-container={shown?.battery.plugged}
+					class:bg-surface-container-highest={!shown?.battery.plugged}
+					class:text-on-surface-variant={!shown?.battery.plugged}
+				>{valueOrReason(shown?.battery.state, shown?.battery.reasons, 'state')}</span>
+			</div>
+			{#if typeof shown?.battery.percent === 'number'}
+				<p class="ll-tabular mtrl-display-medium text-on-surface-container-highest">{Math.round(shown.battery.percent)}%</p>
+			{:else}
+				<p class="mtrl-title-large text-on-surface-variant">
 					{valueOrReason(shown?.battery.percent, shown?.battery.reasons, 'percent', (n) => `${Math.round(n)}%`)}
 				</p>
-				<div class="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4">
-					<p><span class="text-slate-500">Empty in</span> {valueOrReason(shown?.battery.seconds_to_empty, shown?.battery.reasons, 'seconds_to_empty', formatDuration)}</p>
-					<p><span class="text-slate-500">Full in</span> {valueOrReason(shown?.battery.seconds_to_full, shown?.battery.reasons, 'seconds_to_full', formatDuration)}</p>
-					<p><span class="text-slate-500">Health</span> {valueOrReason(shown?.battery.health_percent, shown?.battery.reasons, 'health_percent', formatPercent)}</p>
-					<p><span class="text-slate-500">Cycles</span> {valueOrReason(shown?.battery.cycles, shown?.battery.reasons, 'cycles', (n) => String(Math.round(n)))}</p>
+			{/if}
+			<div class="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+				<div>
+					<p class="text-label-medium text-on-surface-variant">Empty in</p>
+					<p class="ll-tabular text-body-large">{valueOrReason(shown?.battery.seconds_to_empty, shown?.battery.reasons, 'seconds_to_empty', formatDuration)}</p>
 				</div>
-			</Card.Content>
-		</Card.Root>
+				<div>
+					<p class="text-label-medium text-on-surface-variant">Full in</p>
+					<p class="ll-tabular text-body-large">{valueOrReason(shown?.battery.seconds_to_full, shown?.battery.reasons, 'seconds_to_full', formatDuration)}</p>
+				</div>
+				<div>
+					<p class="text-label-medium text-on-surface-variant">Health</p>
+					<p class="ll-tabular text-body-large">{valueOrReason(shown?.battery.health_percent, shown?.battery.reasons, 'health_percent', formatPercent)}</p>
+				</div>
+				<div>
+					<p class="text-label-medium text-on-surface-variant">Cycles</p>
+					<p class="ll-tabular text-body-large">{valueOrReason(shown?.battery.cycles, shown?.battery.reasons, 'cycles', (n) => String(Math.round(n)))}</p>
+				</div>
+			</div>
+		</Card>
 
-		<Card.Root>
-			<Card.Header><Card.Title>Phone</Card.Title><Card.Description>Read on this device only</Card.Description></Card.Header>
-			<Card.Content class="text-xs text-slate-300">
-				{#if phone?.reason}
-					<p class="text-amber-300">unavailable: {phone.reason}</p>
-				{:else if phone}
-					<p class="font-mono text-2xl tabular-nums text-slate-50">{formatPercent(phone.percent)}</p>
-					<p class="mt-1 text-slate-400">{chargingLabel(phone.charging)}</p>
-					<p class="mt-1 text-slate-400">{phone.model ?? phone.platform ?? 'unknown model'}</p>
-				{:else}
-					<p class="text-slate-500">Reading phone state.</p>
-				{/if}
-			</Card.Content>
-		</Card.Root>
+		<Card variant="outlined" headline="Phone" subhead="Read on this device only">
+			{#if phone?.reason}
+				<Notice tone="warning" message={`unavailable: ${phone.reason}`} />
+			{:else if phone}
+				<p class="ll-tabular mtrl-headline-small text-on-surface">{formatPercent(phone.percent)}</p>
+				<p class="mt-2 text-body-large text-on-surface-variant">{chargingLabel(phone.charging)}</p>
+				<p class="text-body-medium text-on-surface-variant">{phone.model ?? phone.platform ?? 'unknown model'}</p>
+			{:else}
+				<div class="flex items-center gap-2">
+					<Progress variant="circular" indeterminate size={32} ariaLabel="Reading phone state" />
+					<p class="text-body-large text-on-surface-variant">Reading phone state.</p>
+				</div>
+			{/if}
+		</Card>
 
-		<Card.Root>
-			<Card.Header><Card.Title>Agent</Card.Title><Card.Description>Laptop service state</Card.Description></Card.Header>
-			<Card.Content class="space-y-1 text-xs text-slate-300">
-				<p><span class="text-slate-500">Version</span> {shown?.agent.version ?? 'unknown'}</p>
-				<p><span class="text-slate-500">Uptime</span> {formatDuration(shown?.agent.uptime_seconds)}</p>
-				<p><span class="text-slate-500">Inhibitor</span> {shown?.agent.inhibitor ? (shown.agent.inhibitor.active ? 'active' : shown.agent.inhibitor.enabled ? 'enabled, not active' : `disabled: ${shown.agent.inhibitor.reason ?? 'off'}`) : 'not reported'}</p>
-				<p><span class="text-slate-500">SFTP</span> {shown?.sftp?.state ?? shown?.agent.sftp?.state ?? 'not reported'}</p>
-			</Card.Content>
-		</Card.Root>
+		<Card variant="outlined" headline="Agent" subhead="Laptop service state">
+			<div class="space-y-2 text-body-large">
+				<p><span class="text-on-surface-variant">Version</span> {statusExtras.version ?? shown?.agent.version ?? statusMissing}</p>
+				<p><span class="text-on-surface-variant">Uptime</span> {formatDuration(statusExtras.uptimeSeconds ?? shown?.agent.uptime_seconds)}</p>
+				<p>
+					<span class="text-on-surface-variant">Inhibitor</span>
+					{#if inhibitorState}
+						{inhibitorState.active ? 'active' : inhibitorState.enabled ? 'enabled, not active' : `disabled: ${inhibitorState.reason ?? 'off'}`}
+					{:else}{statusMissing}{/if}
+				</p>
+				<p><span class="text-on-surface-variant">SFTP</span> {sftpState?.state ?? statusMissing}</p>
+			</div>
+		</Card>
 	</div>
 
 	{#if connection !== 'live'}
-		<Card.Root class="mt-3 border-amber-900/60 bg-amber-950/20">
-			<Card.Content class="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
-				<span>
-					{#if shown}
-						Offline snapshot from {formatClock(shown.ts)} ({formatAge(age ?? 0)}). Cached from up to 300 samples.
-					{:else}
-						No cached snapshot yet. The laptop has not answered this session.
-					{/if}
-				</span>
-				<span class="font-mono">
-					{connection === 'connecting' ? 'Connecting...' : connection === 'offline' ? 'Not paired' : `Next retry in ${retrySeconds}s`}
-				</span>
-			</Card.Content>
-		</Card.Root>
+		<div class="mt-4 space-y-2">
+			<Notice
+				tone="warning"
+				label={connection === 'connecting' ? 'Connecting' : connection === 'offline' ? 'Not paired' : `Next retry in ${retrySeconds}s`}
+				message={shown
+					? `Offline snapshot from ${formatClock(shown.ts)} (${formatAge(age ?? 0)}). Cached from up to 300 samples.`
+					: 'No cached snapshot yet. The laptop has not answered this session.'}
+			/>
+			{#if connection === 'connecting' || connection === 'reconnecting'}
+				<Progress indeterminate ariaLabel="Connecting to laptop agent" />
+			{/if}
+		</div>
 	{/if}
 
 	{#if lastEvent}
-		<Card.Root class="mt-3 border-sky-900/60">
-			<Card.Content class="text-xs text-slate-300">
-				Last speed test: {lastEvent.error ? `failed: ${lastEvent.error}` : `${lastEvent.download_mbps ?? '?'} down / ${lastEvent.upload_mbps ?? '?'} up Mbps, ping ${lastEvent.ping_ms ?? '?'} ms`}
-			</Card.Content>
-		</Card.Root>
+		<div class="mt-4">
+			<Notice
+				tone={lastEvent.error ? 'error' : 'success'}
+				label="Last speed test"
+				message={lastEvent.error ? `failed: ${lastEvent.error}` : `${lastEvent.download_mbps ?? '?'} down / ${lastEvent.upload_mbps ?? '?'} up Mbps, ping ${lastEvent.ping_ms ?? '?'} ms`}
+			/>
+		</div>
 	{/if}
 
-	<div class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+	<div class="mt-4 grid gap-2 sm:grid-cols-2">
 		<Sparkline label="CPU total" values={cpuSeries} note={reasonText(shown?.cpu.reasons.warming_up, 'No CPU rate yet.')} />
-		<Sparkline label="Network down (default route)" values={downSeries} kind="rate" color="#4ade80" note={headlineNet?.reasons?.warming_up ? 'unavailable: warming_up' : 'No interface rate yet.'} />
-		<Sparkline label="Network up (default route)" values={upSeries} kind="rate" color="#f472b6" note={headlineNet?.reasons?.warming_up ? 'unavailable: warming_up' : 'No interface rate yet.'} />
-		<Sparkline label="Memory used" values={memSeries} color="#a78bfa" note={reasonText(shown?.memory?.reasons?.memory, 'No memory reading yet.')} />
+		<Sparkline label="Network down (default route)" values={downSeries} kind="rate" tone="success" note={headlineNet?.reasons?.warming_up ? 'unavailable: warming_up' : 'No interface rate yet.'} />
+		<Sparkline label="Network up (default route)" values={upSeries} kind="rate" tone="tertiary" note={headlineNet?.reasons?.warming_up ? 'unavailable: warming_up' : 'No interface rate yet.'} />
+		<Sparkline label="Memory used" values={memSeries} tone="secondary" note={reasonText(shown?.memory?.reasons?.memory, 'No memory reading yet.')} />
 	</div>
 
-	<div class="mt-3 grid gap-3 lg:grid-cols-2">
-		<Card.Root>
-			<Card.Header><Card.Title>Load and processes</Card.Title><Card.Description>1 / 5 / 15 minute averages</Card.Description></Card.Header>
-			<Card.Content class="space-y-3 text-xs">
-				<div class="flex flex-wrap gap-x-5 gap-y-1 font-mono text-sm tabular-nums text-slate-100">
-					<span>{valueOrReason(shown?.load.one, shown?.load.reasons, 'one', (n) => n.toFixed(2))}</span>
-					<span>{valueOrReason(shown?.load.five, shown?.load.reasons, 'five', (n) => n.toFixed(2))}</span>
-					<span>{valueOrReason(shown?.load.fifteen, shown?.load.reasons, 'fifteen', (n) => n.toFixed(2))}</span>
-					<span class="text-slate-400">{valueOrReason(shown?.load.running, shown?.load.reasons, 'running')} / {valueOrReason(shown?.load.total, shown?.load.reasons, 'total')} tasks</span>
-				</div>
-				<div>
-					<p class="mb-1 font-medium text-slate-400">Top by CPU {shown && shown.processes.age_seconds > 0 ? `(age ${shown.processes.age_seconds}s)` : ''}</p>
-					{#each shown?.processes.top_cpu ?? [] as proc (proc.pid)}
-						<div class="flex justify-between gap-2 border-b border-slate-800/70 py-0.5 font-mono">
-							<span class="truncate text-slate-300">{proc.command} <span class="text-slate-600">#{proc.pid}</span></span>
-							<span>{valueOrReason(proc.percent, undefined, 'percent', formatPercent)}</span>
-						</div>
-					{:else}
-						<p class="text-slate-500">{reasonText(shown?.processes.reason, 'No process scan yet.')}</p>
-					{/each}
-				</div>
-				<div>
-					<p class="mb-1 font-medium text-slate-400">Top by memory</p>
-					{#each shown?.processes.top_memory ?? [] as proc (proc.pid)}
-						<div class="flex justify-between gap-2 border-b border-slate-800/70 py-0.5 font-mono">
-							<span class="truncate text-slate-300">{proc.command} <span class="text-slate-600">#{proc.pid}</span></span>
-							<span>{valueOrReason(proc.percent, undefined, 'percent', formatPercent)}</span>
-						</div>
-					{:else}
-						<p class="text-slate-500">{reasonText(shown?.processes.reason, 'No process scan yet.')}</p>
-					{/each}
-				</div>
-			</Card.Content>
-		</Card.Root>
+	<div class="mt-4 grid gap-4">
+		<Card variant="outlined" headline="Load and processes" subhead="1 / 5 / 15 minute averages">
+			<div class="ll-tabular flex flex-wrap gap-x-6 gap-y-2 font-mono text-body-large">
+				<span>{valueOrReason(shown?.load.one, shown?.load.reasons, 'one', (n) => n.toFixed(2))}</span>
+				<span>{valueOrReason(shown?.load.five, shown?.load.reasons, 'five', (n) => n.toFixed(2))}</span>
+				<span>{valueOrReason(shown?.load.fifteen, shown?.load.reasons, 'fifteen', (n) => n.toFixed(2))}</span>
+				<span class="text-on-surface-variant">{valueOrReason(shown?.load.running, shown?.load.reasons, 'running')} / {valueOrReason(shown?.load.total, shown?.load.reasons, 'total')} tasks</span>
+			</div>
+			<div class="mt-4">
+				<p class="text-label-large text-on-surface-variant">Top by CPU {shown && shown.processes.age_seconds > 0 ? `(age ${shown.processes.age_seconds}s)` : ''}</p>
+				{#each shown?.processes.top_cpu ?? [] as proc (proc.pid)}
+					<div class="flex justify-between gap-2 border-b border-outline-variant py-2 font-mono text-body-medium">
+						<span class="truncate">{proc.command} <span class="text-on-surface-variant">#{proc.pid}</span></span>
+						<span class="ll-tabular">{valueOrReason(proc.percent, undefined, 'percent', formatPercent)}</span>
+					</div>
+				{:else}
+					<p class="pt-2 text-body-medium text-on-surface-variant">{reasonText(shown?.processes.reason, 'No process scan yet.')}</p>
+				{/each}
+			</div>
+			<div class="mt-4">
+				<p class="text-label-large text-on-surface-variant">Top by memory</p>
+				{#each shown?.processes.top_memory ?? [] as proc (proc.pid)}
+					<div class="flex justify-between gap-2 border-b border-outline-variant py-2 font-mono text-body-medium">
+						<span class="truncate">{proc.command} <span class="text-on-surface-variant">#{proc.pid}</span></span>
+						<span class="ll-tabular">{valueOrReason(proc.percent, undefined, 'percent', formatPercent)}</span>
+					</div>
+				{:else}
+					<p class="pt-2 text-body-medium text-on-surface-variant">{reasonText(shown?.processes.reason, 'No process scan yet.')}</p>
+				{/each}
+			</div>
+		</Card>
 
-		<Card.Root>
-			<Card.Header><Card.Title>Disks, temperatures and time</Card.Title></Card.Header>
-			<Card.Content class="space-y-3 text-xs">
-				<p><span class="text-slate-500">Uptime</span> {valueOrReason(shown?.uptime_seconds, undefined, 'uptime', formatDuration)} {shown?.uptime_reason ? `(${shown.uptime_reason})` : ''}</p>
-				<p><span class="text-slate-500">Gateway</span> {valueOrReason(shown?.gateway_ms, undefined, 'gateway', (n) => `${n} ms`)} {shown?.gateway_reason ? `(${shown.gateway_reason})` : ''}</p>
-				<div>
-					<p class="mb-1 font-medium text-slate-400">Mounts</p>
-					{#each shown?.disks ?? [] as disk (disk.mount)}
-						<div class="flex justify-between gap-2 border-b border-slate-800/70 py-0.5">
-							<span class="font-mono text-slate-300">{disk.mount}</span>
-							<span>{valueOrReason(disk.used_percent, disk.reasons, 'used_percent', formatPercent)} · {valueOrReason(disk.free_bytes, disk.reasons, 'free_bytes', formatBytes)} free</span>
-						</div>
-					{:else}
-						<p class="text-slate-500">No mounts reported.</p>
-					{/each}
-				</div>
-				<div>
-					<p class="mb-1 font-medium text-slate-400">Temperatures</p>
-					{#each shown?.temperatures ?? [] as zone (zone.label)}
-						<div class="flex justify-between border-b border-slate-800/70 py-0.5"><span class="text-slate-300">{zone.label}</span><span class="font-mono">{zone.celsius.toFixed(1)} C</span></div>
-					{:else}
-						<p class="text-slate-500">{reasonText(shown?.temperatures_reason, 'No thermal zones.')}</p>
-					{/each}
-				</div>
-				<p class="text-slate-500">Last sample {formatClock(shown?.ts)} · {formatRate(headlineNet?.down_bytes_per_second)} down / {formatRate(headlineNet?.up_bytes_per_second)} up on {headlineNet?.name ?? 'no route'}</p>
-			</Card.Content>
-		</Card.Root>
+		<Card variant="outlined" headline="Disks, temperatures and time">
+			<div class="space-y-2 text-body-large">
+				<p><span class="text-on-surface-variant">Uptime</span> {valueOrReason(shown?.uptime_seconds, undefined, 'uptime', formatDuration)} {shown?.uptime_reason ? `(${shown.uptime_reason})` : ''}</p>
+				<p><span class="text-on-surface-variant">Gateway</span> {valueOrReason(shown?.gateway_ms, undefined, 'gateway', (n) => `${n} ms`)} {shown?.gateway_reason ? `(${shown.gateway_reason})` : ''}</p>
+			</div>
+			<div class="mt-4">
+				<p class="text-label-large text-on-surface-variant">Mounts</p>
+				{#each shown?.disks ?? [] as disk (disk.mount)}
+					<div class="flex justify-between gap-2 border-b border-outline-variant py-2 text-body-medium">
+						<span class="font-mono">{disk.mount}</span>
+						<span class="ll-tabular">{valueOrReason(disk.used_percent, disk.reasons, 'used_percent', formatPercent)} · {valueOrReason(disk.free_bytes, disk.reasons, 'free_bytes', formatBytes)} free</span>
+					</div>
+				{:else}
+					<p class="pt-2 text-body-medium text-on-surface-variant">No mounts reported.</p>
+				{/each}
+			</div>
+			<div class="mt-4">
+				<p class="text-label-large text-on-surface-variant">Temperatures</p>
+				{#each shown?.temperatures ?? [] as zone (zone.label)}
+					<div class="flex justify-between border-b border-outline-variant py-2 text-body-medium"><span>{zone.label}</span><span class="ll-tabular font-mono">{zone.celsius.toFixed(1)} C</span></div>
+				{:else}
+					<p class="pt-2 text-body-medium text-on-surface-variant">{reasonText(shown?.temperatures_reason, 'No thermal zones.')}</p>
+				{/each}
+			</div>
+			<p class="mt-4 text-body-medium text-on-surface-variant">Last sample {formatClock(shown?.ts)} · {formatRate(headlineNet?.down_bytes_per_second)} down / {formatRate(headlineNet?.up_bytes_per_second)} up on {headlineNet?.name ?? 'no route'}</p>
+		</Card>
 	</div>
 {/if}

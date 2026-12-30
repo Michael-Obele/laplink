@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as Card from '#lib/components/ui/card/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
+	import { Button, Card, Progress, Snackbar } from 'material/svelte';
+	import Notice from '#lib/components/Notice.svelte';
 	import { apiRequest, errorMessage } from '#lib/api.ts';
 	import { formatClock } from '#lib/format.ts';
 	import { loadSpeedtest, saveSpeedtest } from '#lib/db.ts';
 	import { hydrateSession, session } from '#lib/session.svelte.ts';
+	import { icons } from '#lib/nav.ts';
 	import type { SpeedtestResult } from '#lib/types.ts';
 
 	let running = $state(false);
@@ -15,9 +15,15 @@
 	let last = $state<SpeedtestResult | null>(null);
 	let unavailable = $state('');
 	let notice = $state('');
+	let noticeOpen = $state(false);
 	let errorText = $state('');
 	let prevFinished = $state(-1);
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+	function tell(message: string): void {
+		notice = message;
+		noticeOpen = true;
+	}
 
 	function stopPoll(): void {
 		if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
@@ -32,7 +38,7 @@
 			return true;
 		}
 		if (result.code === 'speedtest_no_result') {
-			if (!silent) notice = 'No speed test has completed yet.';
+			if (!silent) tell('No speed test has completed yet.');
 			return false;
 		}
 		if (!silent) errorText = errorMessage(result.code, result.message);
@@ -51,11 +57,11 @@
 					await saveSpeedtest(result.data);
 					running = false;
 					stopPoll();
-					notice = result.data.error ? 'Run finished with error: ' + result.data.error : 'Run finished.';
+					tell(result.data.error ? 'Run finished with error: ' + result.data.error : 'Run finished.');
 				} else if (Date.now() > deadline) {
 					running = false;
 					stopPoll();
-					notice = 'No new result after 135 seconds. Use Refresh last result to check again.';
+					tell('No new result after 135 seconds. Use Refresh last result to check again.');
 				}
 			})();
 		}, 2000);
@@ -69,14 +75,14 @@
 		if (result.ok) {
 			running = true;
 			startedAt = Date.now();
-			notice = 'Speed test started on the laptop. The result arrives here and is stored on the laptop.';
+			tell('Speed test started on the laptop. The result arrives here and is stored on the laptop.');
 			pollForResult();
 			return;
 		}
 		if (result.code === 'speedtest_busy') {
 			running = true;
 			startedAt = Date.now();
-			notice = 'A speed test is already running on the laptop. Waiting for its result.';
+			tell('A speed test is already running on the laptop. Waiting for its result.');
 			pollForResult();
 			return;
 		}
@@ -91,7 +97,8 @@
 		const ticker = setInterval(() => { clock = Date.now(); }, 1000);
 		void (async () => {
 			await hydrateSession();
-			last = await loadSpeedtest();
+			const cached = await loadSpeedtest();
+			last = cached && typeof cached.finished_at === 'number' ? cached : null;
 			if (last) prevFinished = last.finished_at;
 			await refreshLast(true);
 		})();
@@ -107,57 +114,68 @@
 	}
 </script>
 
-<div class="space-y-3">
-	<Card.Root>
-		<Card.Header>
-			<div>
-				<Card.Title>Speed test</Card.Title>
-				<Card.Description>Runs the speedtest program on the laptop. One run at a time; the agent enforces a 120 second watchdog.</Card.Description>
-			</div>
-			<Badge variant={running ? 'secondary' : unavailable ? 'destructive' : 'outline'}>{running ? 'running ' + elapsed + 's' : 'idle'}</Badge>
-		</Card.Header>
-		<Card.Content class="space-y-3 text-sm">
-			{#if running}
-				<p class="text-xs text-slate-300">Running for {elapsed}s. The button stays busy until the agent stores the result row.</p>
-			{/if}
-			{#if unavailable}
-				<p class="rounded-md border border-red-900 bg-red-950/30 p-2 text-xs text-red-200">unavailable: {unavailable} Passive network rates still stream on the dashboard.</p>
-			{/if}
-			{#if errorText}<p class="rounded-md border border-red-900 bg-red-950/30 p-2 text-xs text-red-200">{errorText}</p>{/if}
-			{#if notice}<p class="rounded-md border border-slate-700 bg-slate-950/60 p-2 text-xs text-slate-200">{notice}</p>{/if}
-			{#if !hasControl}
-				<p class="text-[11px] text-amber-300">No recorded control scope on this device. POST /speedtest needs control; the agent decides.</p>
-			{/if}
+<Card variant="filled" headline="Speed test">
+	{#snippet headerAction()}
+		<span
+			class="rounded-pill px-3 py-1 text-label-medium font-medium"
+			class:bg-primary-container={running}
+			class:text-on-primary-container={running}
+			class:bg-error-container={!running && Boolean(unavailable)}
+			class:text-on-error-container={!running && Boolean(unavailable)}
+			class:bg-surface-container-highest={!running && !unavailable}
+			class:text-on-surface-variant={!running && !unavailable}
+		>{running ? `running ${elapsed}s` : 'idle'}</span>
+	{/snippet}
 
-			<div class="grid grid-cols-3 gap-2">
-				<div class="rounded-lg border border-slate-800 bg-slate-950/50 p-2.5">
-					<p class="text-[11px] text-slate-500">Download</p>
-					<p class="font-mono text-sm tabular-nums text-slate-100">{numberOrReason(last?.download_mbps ?? null, 'Mb/s')}</p>
-				</div>
-				<div class="rounded-lg border border-slate-800 bg-slate-950/50 p-2.5">
-					<p class="text-[11px] text-slate-500">Upload</p>
-					<p class="font-mono text-sm tabular-nums text-slate-100">{numberOrReason(last?.upload_mbps ?? null, 'Mb/s')}</p>
-				</div>
-				<div class="rounded-lg border border-slate-800 bg-slate-950/50 p-2.5">
-					<p class="text-[11px] text-slate-500">Ping</p>
-					<p class="font-mono text-sm tabular-nums text-slate-100">{numberOrReason(last?.ping_ms ?? null, 'ms')}</p>
-				</div>
-			</div>
+	<p class="mb-4 text-body-medium text-on-surface-variant">Runs the speedtest program on the laptop. One run at a time; the agent enforces a 120 second watchdog.</p>
+	{#if running}
+		<div class="space-y-2">
+			<p class="text-body-large text-on-surface">Running for {elapsed}s. The button stays busy until the agent stores the result row.</p>
+			<Progress indeterminate ariaLabel="Speed test running" />
+		</div>
+	{/if}
+	{#if unavailable}
+		<div class="mt-4"><Notice tone="error" label="Unavailable" message={`${unavailable} Passive network rates still stream on the dashboard.`} /></div>
+	{/if}
+	{#if errorText}<div class="mt-4"><Notice tone="error" message={errorText} /></div>{/if}
+	{#if !hasControl}
+		<div class="mt-4"><Notice tone="warning" message="No recorded control scope on this device. POST /speedtest needs control; the agent decides." /></div>
+	{/if}
 
-			{#if last}
-				<p class="text-[11px] text-slate-500">
-					Last result from {last.tool}, finished {formatClock(last.finished_at)}
-					{#if last.error} with error {last.error}{/if}
-				</p>
-			{:else}
-				<p class="text-[11px] text-slate-500">No last result stored in this browser or on the agent yet.</p>
-			{/if}
+	<div class="mt-4 grid gap-2 sm:grid-cols-3">
+		<div class="rounded-tile bg-surface-container-highest p-4">
+			<p class="text-label-medium text-on-surface-variant">Download</p>
+			<p class="ll-tabular mt-1 break-words font-mono text-title-medium">{numberOrReason(last?.download_mbps ?? null, 'Mb/s')}</p>
+		</div>
+		<div class="rounded-tile bg-surface-container-highest p-4">
+			<p class="text-label-medium text-on-surface-variant">Upload</p>
+			<p class="ll-tabular mt-1 break-words font-mono text-title-medium">{numberOrReason(last?.upload_mbps ?? null, 'Mb/s')}</p>
+		</div>
+		<div class="rounded-tile bg-surface-container-highest p-4">
+			<p class="text-label-medium text-on-surface-variant">Ping</p>
+			<p class="ll-tabular mt-1 break-words font-mono text-title-medium">{numberOrReason(last?.ping_ms ?? null, 'ms')}</p>
+		</div>
+	</div>
 
-			<div class="flex flex-wrap gap-2">
-				<Button size="sm" onclick={run} disabled={running}>{running ? 'Running...' : 'Run speed test'}</Button>
-				<Button size="sm" variant="outline" onclick={() => void refreshLast()}>Refresh last result</Button>
-			</div>
-			<p class="text-[10px] text-slate-500">There is no cancel endpoint on the agent; a running test ends by its own 120 second watchdog.</p>
-		</Card.Content>
-	</Card.Root>
-</div>
+	{#if last}
+		<p class="mt-4 text-body-medium text-on-surface-variant">
+			Last result from {last.tool}, finished {formatClock(last.finished_at)}
+			{#if last.error} with error {last.error}{/if}
+		</p>
+	{:else}
+		<div class="mt-4"><Notice tone="info" message="No last result stored in this browser or on the agent yet." /></div>
+	{/if}
+
+	{#snippet actions()}
+		<Button size="m" icon={icons.speed} loading={running} disabled={running} onclick={run}>
+			{running ? 'Running...' : 'Run speed test'}
+		</Button>
+		<Button variant="outlined" size="m" icon={icons.refresh} onclick={() => void refreshLast()}>Refresh last result</Button>
+	{/snippet}
+</Card>
+
+<p class="mt-4 text-body-medium text-on-surface-variant">
+	There is no cancel endpoint on the agent; a running test ends by its own 120 second watchdog.
+</p>
+
+<Snackbar open={noticeOpen} onclose={() => (noticeOpen = false)} message={notice} duration="long" dismissible />

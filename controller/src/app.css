@@ -1,13 +1,109 @@
+@layer theme, base, mtrl, components, utilities;
 @import 'tailwindcss';
 
-@theme {
-	--font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+@theme inline {
+	/* M3 colour roles: Tailwind utilities follow theme, dark mode and contrast. */
+	--color-primary: var(--mtrl-sys-color-primary);
+	--color-on-primary: var(--mtrl-sys-color-on-primary);
+	--color-primary-container: var(--mtrl-sys-color-primary-container);
+	--color-on-primary-container: var(--mtrl-sys-color-on-primary-container);
+	--color-secondary: var(--mtrl-sys-color-secondary);
+	--color-on-secondary: var(--mtrl-sys-color-on-secondary);
+	--color-secondary-container: var(--mtrl-sys-color-secondary-container);
+	--color-on-secondary-container: var(--mtrl-sys-color-on-secondary-container);
+	--color-tertiary: var(--mtrl-sys-color-tertiary);
+	--color-on-tertiary: var(--mtrl-sys-color-on-tertiary);
+	--color-tertiary-container: var(--mtrl-sys-color-tertiary-container);
+	--color-on-tertiary-container: var(--mtrl-sys-color-on-tertiary-container);
+	--color-surface: var(--mtrl-sys-color-surface);
+	--color-surface-dim: var(--mtrl-sys-color-surface-dim);
+	--color-surface-bright: var(--mtrl-sys-color-surface-bright);
+	--color-surface-variant: var(--mtrl-sys-color-surface-variant);
+	--color-surface-container-lowest: var(--mtrl-sys-color-surface-container-lowest);
+	--color-surface-container-low: var(--mtrl-sys-color-surface-container-low);
+	--color-surface-container: var(--mtrl-sys-color-surface-container);
+	--color-surface-container-high: var(--mtrl-sys-color-surface-container-high);
+	--color-surface-container-highest: var(--mtrl-sys-color-surface-container-highest);
+	--color-on-surface: var(--mtrl-sys-color-on-surface);
+	--color-on-surface-variant: var(--mtrl-sys-color-on-surface-variant);
+	--color-outline: var(--mtrl-sys-color-outline);
+	--color-outline-variant: var(--mtrl-sys-color-outline-variant);
+	--color-error: var(--mtrl-sys-color-error);
+	--color-on-error: var(--mtrl-sys-color-on-error);
+	--color-error-container: var(--mtrl-sys-color-error-container);
+	--color-on-error-container: var(--mtrl-sys-color-on-error-container);
+	--color-success: var(--mtrl-sys-color-success);
+	--color-on-success: var(--mtrl-sys-color-on-success);
+	--color-warning: var(--mtrl-sys-color-warning);
+	--color-on-warning: var(--mtrl-sys-color-on-warning);
+	--color-inverse-surface: var(--mtrl-sys-color-inverse-surface);
+	--color-inverse-on-surface: var(--mtrl-sys-color-inverse-on-surface);
+
+	/* M3 shape and type tokens. */
+	--radius-hero: var(--mtrl-sys-shape-corner-extra-large);
+	--radius-card: var(--mtrl-sys-shape-corner-large);
+	--radius-tile: var(--mtrl-sys-shape-corner-medium);
+	--radius-pill: var(--mtrl-sys-shape-corner-full);
+	--font-brand: var(--mtrl-ref-typeface-brand);
+	--font-plain: var(--mtrl-ref-typeface-plain);
 	--font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--text-hero: var(--mtrl-sys-typescale-display-small-font-size);
+	--text-title: var(--mtrl-sys-typescale-title-large-font-size);
+	--text-body: var(--mtrl-sys-typescale-body-large-font-size);
 }
 
-@layer base {
-	html { color-scheme: dark; background: #0b0f14; color: #e6edf3; }
-	body { @apply bg-[#0b0f14] text-[#e6edf3] font-sans antialiased; }
-	button:not(:disabled), [role='button']:not(:disabled) { cursor: pointer; }
-	* { -webkit-tap-highlight-color: transparent; }
+@layer components {
+	html[data-theme-mode='dark'] {
+		color-scheme: dark;
+	}
+	html[data-theme-mode='light'] {
+		color-scheme: light;
+	}
+	/* M3 focus ring on any plain interactive element; MD3 components carry their own. */
+	.ll-focus:focus-visible {
+		outline: 3px solid var(--mtrl-sys-color-secondary);
+		outline-offset: 2px;
+	}
+	.ll-surface {
+		background: var(--mtrl-sys-color-surface-container-low);
+		color: var(--mtrl-sys-color-on-surface);
+		border-radius: var(--mtrl-sys-shape-corner-large);
+	}
+	.ll-hairline {
+		border: 1px solid var(--mtrl-sys-color-outline-variant);
+	}
+	.ll-tabular {
+		font-variant-numeric: tabular-nums;
+	}
+	/* Active destination distinctiveness (56x32 pill, 9999px radius, aria-current="page")
+	   is provided by material's navigation-bar/navigation-rail shadow styles. */
+	/* Safe-area floor for scrolled content under a navigation bar. */
+	.ll-content {
+		padding-bottom: max(16px, env(safe-area-inset-bottom));
+	}
+	/* Custom elements in CSS grids need an explicit min-width floor to avoid
+	   pushing a narrow phone viewport wider than 100%. */
+	m-card,
+	m-list,
+	m-text-field,
+	m-select {
+		min-width: 0;
+		max-width: 100%;
+	}
+	/* Quiet M3-toned scrollbars instead of the bright default WebView track. */
+	:where(html, body, *) {
+		scrollbar-width: thin;
+		scrollbar-color: var(--mtrl-sys-color-outline) transparent;
+	}
+	::-webkit-scrollbar {
+		width: 6px;
+		height: 6px;
+	}
+	::-webkit-scrollbar-track {
+		background: transparent;
+	}
+	::-webkit-scrollbar-thumb {
+		background: var(--mtrl-sys-color-outline);
+		border-radius: var(--mtrl-sys-shape-corner-full);
+	}
 }

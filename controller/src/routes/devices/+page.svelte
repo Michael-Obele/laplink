@@ -1,28 +1,34 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as Card from '#lib/components/ui/card/index.js';
-	import * as Dialog from '#lib/components/ui/dialog/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
+	import { goto } from '$app/navigation';
+	import { Button, Card, Dialog, Progress, Snackbar } from 'material/svelte';
+	import Notice from '#lib/components/Notice.svelte';
 	import { apiRequest, errorMessage } from '#lib/api.ts';
 	import { formatClock } from '#lib/format.ts';
 	import { clearPaired, hydrateSession, session } from '#lib/session.svelte.ts';
+	import { icons } from '#lib/nav.ts';
 	import type { Device } from '#lib/types.ts';
 
 	let devices = $state<Device[]>([]);
 	let loading = $state(true);
 	let errorText = $state('');
 	let notice = $state('');
+	let noticeOpen = $state(false);
 	let revokeTarget = $state<Device | null>(null);
 	let busy = $state(false);
+
+	function tell(message: string): void {
+		notice = message;
+		noticeOpen = true;
+	}
 
 	async function load(): Promise<void> {
 		loading = true;
 		errorText = '';
 		const result = await apiRequest<{ devices: Device[] }>('/devices', { token: session.token });
 		loading = false;
-		if (!result.ok || !result.data) {
-			errorText = errorMessage(result.code, result.message);
+		if (!result.ok || !result.data || !Array.isArray(result.data.devices)) {
+			errorText = errorMessage(result.code, result.message || 'Invalid device list response.');
 			devices = [];
 			return;
 		}
@@ -44,11 +50,11 @@
 		revokeTarget = null;
 		if (target.id === session.deviceId) {
 			await clearPaired();
-			notice = 'This device was revoked. Its local token is cleared; pair again to reconnect.';
+			tell('This device was revoked. Its local token is cleared; pair again to reconnect.');
 			devices = devices.filter((d) => d.id !== target.id);
 			return;
 		}
-		notice = 'Revoked ' + target.name + '.';
+		tell('Revoked ' + target.name + '.');
 		await load();
 	}
 
@@ -57,58 +63,86 @@
 	const dialogOpen = $derived(revokeTarget !== null);
 </script>
 
-<div class="space-y-3">
-	<Card.Root>
-		<Card.Header>
-			<div>
-				<Card.Title>Devices</Card.Title>
-				<Card.Description>Every token the agent knows. Scope changes happen only at the PC terminal (laplink admin devices confirm).</Card.Description>
-			</div>
-			<Button size="sm" variant="outline" onclick={load} disabled={loading}>{loading ? 'Loading...' : 'Refresh'}</Button>
-		</Card.Header>
-		<Card.Content class="space-y-2">
-			{#if !session.token}
-				<p class="text-xs text-slate-300">No device token yet. <a class="text-sky-400 underline" href="/pair">Open pairing</a>.</p>
-			{/if}
-			{#if errorText}<p class="rounded-md border border-red-900 bg-red-950/30 p-2 text-xs text-red-200">{errorText}</p>{/if}
-			{#if notice}<p class="rounded-md border border-emerald-900 bg-emerald-950/30 p-2 text-xs text-emerald-200">{notice}</p>{/if}
+<div class="space-y-4">
+	<Card variant="outlined" headline="Devices">
+		{#snippet headerAction()}
+			<Button variant="outlined" size="m" icon={icons.refresh} onclick={load} disabled={loading}>
+				{loading ? 'Loading' : 'Refresh'}
+			</Button>
+		{/snippet}
 
-			{#each devices as device (device.id)}
-				<div class="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/50 p-3 text-xs">
-					<div class="min-w-40">
-						<p class="text-sm font-medium text-slate-100">{device.name} {#if device.id === session.deviceId}<span class="text-sky-400">(this device)</span>{/if}</p>
-						<p class="font-mono text-[10px] text-slate-500">{device.id}</p>
-						<p class="text-[11px] text-slate-500">created {formatClock(device.created_at)} · last seen {device.last_seen_at ? formatClock(device.last_seen_at) : 'never'}</p>
-					</div>
-					<Badge variant={device.state === 'enabled' ? 'default' : device.revoked_at ? 'destructive' : 'secondary'}>{device.state}</Badge>
-					<div class="flex flex-wrap items-center gap-1">
-						{#each device.scopes as scope (scope)}<Badge variant="outline">{scope}</Badge>{/each}
-						{#if device.scopes.length === 0}<span class="text-slate-500">no scopes</span>{/if}
-					</div>
-					{#if device.revoked_at}<span class="font-mono text-[10px] text-slate-500">revoked {formatClock(device.revoked_at)}</span>{/if}
-					{#if !device.revoked_at}
-						<Button size="sm" variant="destructive" class="ml-auto" onclick={() => { revokeTarget = device; }}>Revoke</Button>
-					{/if}
-				</div>
-			{:else}
-				{#if !loading}<p class="text-xs text-slate-500">No devices listed. Pending devices appear here before PC confirm.</p>{/if}
-			{/each}
-		</Card.Content>
-	</Card.Root>
+		<p class="mb-4 text-body-medium text-on-surface-variant">Every token the agent knows. Scope changes happen only at the PC terminal (laplink admin devices confirm).</p>
+		{#if !session.token}
+			<Notice tone="info" message="No device token yet." />
+			<div class="mt-2">
+				<Button size="m" onclick={() => goto('/pair')}>Open pairing</Button>
+			</div>
+		{/if}
+		{#if errorText}<div class="mt-4"><Notice tone="error" message={errorText} /></div>{/if}
+
+		{#if loading}
+			<div class="mt-4 flex items-center gap-3">
+				<Progress variant="circular" indeterminate size={32} ariaLabel="Loading devices" />
+				<span class="text-body-large text-on-surface-variant">Loading devices…</span>
+			</div>
+		{:else if devices.length === 0 && !errorText}
+			<div class="mt-4"><Notice tone="info" message="No devices listed. Pending devices appear here before PC confirm." /></div>
+		{:else}
+			<div class="mt-4 space-y-2">
+				{#each devices as device (device.id)}
+					<Card variant="filled" headline={device.name} subhead={device.id}>
+						{#snippet headerAction()}
+							<span
+								class="rounded-pill px-3 py-1 text-label-medium font-medium"
+								class:bg-primary-container={device.state === 'enabled'}
+								class:text-on-primary-container={device.state === 'enabled'}
+								class:bg-error-container={device.state !== 'enabled' && Boolean(device.revoked_at)}
+								class:text-on-error-container={device.state !== 'enabled' && Boolean(device.revoked_at)}
+								class:bg-surface-container-highest={device.state !== 'enabled' && !device.revoked_at}
+								class:text-on-surface-variant={device.state !== 'enabled' && !device.revoked_at}
+							>{device.state}</span>
+						{/snippet}
+						<p class="text-body-medium text-on-surface-variant">
+							created {formatClock(device.created_at)} · last seen {device.last_seen_at ? formatClock(device.last_seen_at) : 'never'}
+						</p>
+						{#if device.id === session.deviceId}
+							<p class="mt-2 font-medium text-primary">This device</p>
+						{/if}
+						<div class="mt-2 flex flex-wrap gap-2">
+							{#each device.scopes as scope (scope)}
+								<span class="rounded-pill bg-secondary-container px-3 py-1 text-label-medium text-on-secondary-container">{scope}</span>
+							{:else}
+								<span class="text-body-medium text-on-surface-variant">no scopes</span>
+							{/each}
+						</div>
+						{#if device.revoked_at}
+							<p class="mt-2 font-mono text-label-medium text-on-surface-variant">revoked {formatClock(device.revoked_at)}</p>
+						{/if}
+						{#snippet actions()}
+							{#if !device.revoked_at}
+								<Button variant="text" size="m" onclick={() => { revokeTarget = device; }}>Revoke</Button>
+							{/if}
+						{/snippet}
+					</Card>
+				{/each}
+			</div>
+		{/if}
+	</Card>
 </div>
 
-<Dialog.Root open={dialogOpen} onclose={() => { revokeTarget = null; }}>
-	{#if revokeTarget}
-		<Dialog.Header>
-			<Dialog.Title>Revoke {revokeTarget.name}?</Dialog.Title>
-			<Dialog.Description>
-				Its token stops working on the next request.
-				{#if revokeTarget.id === session.deviceId}This is this device: the local token will be cleared and you will return to pairing.{/if}
-			</Dialog.Description>
-		</Dialog.Header>
-		<Dialog.Footer>
-			<Button variant="outline" onclick={() => { revokeTarget = null; }}>Cancel</Button>
-			<Button variant="destructive" disabled={busy} onclick={revoke}>{busy ? 'Working...' : 'Revoke device'}</Button>
-		</Dialog.Footer>
-	{/if}
-</Dialog.Root>
+<Dialog
+	open={dialogOpen}
+	onclose={() => { revokeTarget = null; }}
+	headline={revokeTarget ? `Revoke ${revokeTarget.name}?` : 'Revoke device?'}
+>
+	<p class="text-body-large text-on-surface-variant">
+		Its token stops working on the next request.
+		{#if revokeTarget?.id === session.deviceId}This is this device: the local token will be cleared and you will return to pairing.{/if}
+	</p>
+	{#snippet actions()}
+		<Button variant="text" size="m" onclick={() => { revokeTarget = null; }}>Cancel</Button>
+		<Button variant="filled" size="m" loading={busy} disabled={busy} onclick={revoke}>Revoke device</Button>
+	{/snippet}
+</Dialog>
+
+<Snackbar open={noticeOpen} onclose={() => (noticeOpen = false)} message={notice} duration="long" dismissible />

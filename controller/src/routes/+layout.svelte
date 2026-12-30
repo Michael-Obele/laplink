@@ -1,68 +1,159 @@
 <script lang="ts">
 	import '../app.css';
-	import { onMount } from 'svelte';
+	import 'material/styles/base-elements';
+	import 'material/styles/typography';
+	import 'material/elements/preupgrade.css';
+	import { onMount, type Snippet } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import Scaffold from 'material/svelte/scaffold';
+	import {
+		AppBar,
+		IconButton,
+		Menu,
+		MenuItem,
+		NavigationBar,
+		NavigationBarItem,
+		NavigationRail,
+		NavigationRailItem
+	} from 'material/svelte';
 	import { session, hydrateSession } from '#lib/session.svelte.ts';
-	import * as Card from '#lib/components/ui/card/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
-	import type { Snippet } from 'svelte';
+	import { loadTheme } from '#lib/theme.svelte.ts';
+	import { icons, moreDestinations, primaryDestinations, titleFor } from '#lib/nav.ts';
 
 	let { children }: { children?: Snippet } = $props();
 
-	const links = [
-		{ href: '/', label: 'Dashboard' },
-		{ href: '/terminal', label: 'Terminal' },
-		{ href: '/files', label: 'Files' },
-		{ href: '/power', label: 'Power' },
-		{ href: '/speedtest', label: 'Speed test' },
-		{ href: '/devices', label: 'Devices' },
-		{ href: '/settings', label: 'Settings' },
-		{ href: '/pair', label: 'Pair' }
-	];
+	let menuOpen = $state(false);
+	let menuAnchor = $state<HTMLElement | null>(null);
+	const currentPath = $derived(page.url.pathname);
+	const title = $derived(titleFor(currentPath));
+	const primaryActive = $derived(primaryDestinations.some((d) => d.href === currentPath));
+
+	function navigateTo(path: string): void {
+		menuOpen = false;
+		if (path !== currentPath) void goto(path);
+	}
+
+	// Navigation items render as real <a href> links inside the shadow root.
+	// Intercept the composed host click so SvelteKit does a client navigation.
+	function preventLinkReload(event: MouseEvent): void {
+		if (event.defaultPrevented || event.button !== 0) return;
+		if (event.composedPath().some((node) => node instanceof HTMLAnchorElement)) event.preventDefault();
+	}
 
 	onMount(() => {
+		menuAnchor = document.getElementById('more-destinations');
+		loadTheme();
 		void hydrateSession();
 		if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {});
 	});
 </script>
 
-<div class="min-h-screen bg-[#0b0f14] text-slate-100">
-	<header class="border-b border-slate-800 bg-slate-950/80">
-		<div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-			<div class="flex items-center gap-2.5">
-				<span class="rounded bg-sky-600 px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-widest text-white">LL</span>
-				<div>
-					<p class="text-sm font-semibold leading-none tracking-tight">Laplink</p>
-					<p class="mt-0.5 font-mono text-[10px] leading-none text-slate-500">{session.base || 'same origin'}</p>
-				</div>
-			</div>
-			<div class="flex items-center gap-2">
-				{#if session.token}
-					<Badge variant={session.connection === 'live' ? 'default' : session.connection === 'offline' ? 'destructive' : 'secondary'}>
-						{session.connection}
-					</Badge>
-				{:else}
-					<Badge variant="outline">unpaired</Badge>
-				{/if}
-			</div>
-		</div>
-		<nav aria-label="Primary" class="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-3 pb-2">
-			{#each links as link (link.href)}
-				<a
-					href={link.href}
-					aria-current={page.url.pathname === link.href ? 'page' : undefined}
-					class="whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium transition-colors aria-[current=page]:bg-sky-600 aria-[current=page]:text-white text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-				>{link.label}</a>
-			{/each}
-		</nav>
-	</header>
+<div class="h-dvh w-full bg-surface text-on-surface">
+	<Scaffold layout="single-pane" navigation="auto" safeAreas>
+		{#snippet top()}
+			<AppBar headline={title} type="small" noScroll>
+				{#snippet leading()}
+					{#if currentPath !== '/'}
+						<IconButton
+							icon={icons.back}
+							ariaLabel="Back to dashboard"
+							size="m"
+							width="narrow"
+							onclick={() => navigateTo('/')}
+						/>
+					{:else}
+						<IconButton icon={icons.battery} ariaLabel="Laplink dashboard" size="m" width="narrow" />
+					{/if}
+				{/snippet}
+				{#snippet trailing()}
+					<span
+						class="ll-tabular hidden rounded-pill px-3 py-1 text-label-medium font-medium sm:inline-flex"
+						class:bg-primary-container={session.connection === 'live'}
+						class:text-on-primary-container={session.connection === 'live'}
+						class:bg-tertiary-container={session.connection !== 'live'}
+						class:text-on-tertiary-container={session.connection !== 'live'}
+					>
+						{session.token ? (session.connection === 'idle' ? 'standby' : session.connection) : 'unpaired'}
+					</span>
+					<IconButton
+						id="more-destinations"
+						icon={icons.more}
+						ariaLabel="More destinations"
+						variant={primaryActive ? 'standard' : 'tonal'}
+						size="m"
+						width="narrow"
+						onclick={() => (menuOpen = !menuOpen)}
+					/>
+				{/snippet}
+			</AppBar>
+		{/snippet}
 
-	<main class="mx-auto max-w-6xl px-3 py-4">
-		<Card.Root class="mb-3 border-amber-900/60 bg-amber-950/20">
-			<Card.Content class="py-2 text-[11px] leading-relaxed text-amber-200/90">
-				Passwords belong only at a sudo prompt. This app never asks for your password.
-			</Card.Content>
-		</Card.Root>
-		{@render children?.()}
-	</main>
+		{#snippet main()}
+			<div class="ll-content mx-auto w-full max-w-3xl px-4 pt-4">
+				<div
+					class="mb-4 flex items-center gap-2 rounded-tile bg-tertiary-container px-4 py-3 text-body-medium text-on-tertiary-container"
+					role="note"
+				>
+					<span aria-hidden="true">{@html icons.info}</span>
+					<span>Passwords belong only at a sudo prompt. This app never asks for your password.</span>
+				</div>
+				{@render children?.()}
+			</div>
+		{/snippet}
+
+		{#snippet bottom()}
+			<NavigationBar
+				value={primaryActive ? currentPath : ''}
+				ariaLabel="Primary navigation"
+				onchange={(event) => navigateTo(event.detail.value)}
+				onclick={preventLinkReload}
+			>
+				{#each primaryDestinations as dest (dest.href)}
+					<NavigationBarItem
+						value={dest.href}
+						href={dest.href}
+						icon={dest.icon}
+						selectedIcon={dest.selectedIcon}
+					>{dest.label}</NavigationBarItem>
+				{/each}
+			</NavigationBar>
+		{/snippet}
+
+		{#snippet leading()}
+			<NavigationRail
+				value={primaryActive ? currentPath : ''}
+				ariaLabel="Primary navigation"
+				onchange={(event) => navigateTo(event.detail.value)}
+				onclick={preventLinkReload}
+			>
+				{#each primaryDestinations as dest (dest.href)}
+					<NavigationRailItem
+						value={dest.href}
+						href={dest.href}
+						icon={dest.icon}
+						selectedIcon={dest.selectedIcon}
+					>{dest.label}</NavigationRailItem>
+				{/each}
+			</NavigationRail>
+		{/snippet}
+	</Scaffold>
 </div>
+
+<Menu
+	bind:anchor={menuAnchor}
+	open={menuOpen}
+	onopen={() => (menuOpen = true)}
+	onclose={() => (menuOpen = false)}
+	onselect={(event) => navigateTo(event.detail.value)}
+	position="bottom-end"
+>
+	{#each moreDestinations as dest (dest.href)}
+		<MenuItem
+			value={dest.href}
+			icon={dest.icon}
+			aria-current={dest.href === currentPath ? 'page' : undefined}
+			class={dest.href === currentPath ? 'font-bold' : undefined}
+		>{dest.label}</MenuItem>
+	{/each}
+</Menu>
