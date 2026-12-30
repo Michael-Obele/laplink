@@ -30,15 +30,13 @@ describe('desktop agent connection', () => {
 		expect(wsUrl('/ws/metrics')).toBe('ws://127.0.0.1:4319/ws/metrics');
 	});
 
-	test('accepts Tailscale HTTPS MagicDNS with optional explicit port and loopback dev bases', () => {
+	test('accepts Tailscale HTTPS MagicDNS on 443 or 8443 and loopback dev bases', () => {
 		stubStorage();
 		expect(isAgentBase('https://laptop.ts.net')).toBe(true);
 		expect(isAgentBase('https://laptop.tail1234.ts.net')).toBe(true);
 		expect(isAgentBase('https://laptop.tail1234.ts.net/')).toBe(true);
 		expect(isAgentBase('https://laptop.tail1234.ts.net:443')).toBe(true);
 		expect(isAgentBase('https://laptop.tail1234.ts.net:8443')).toBe(true);
-		expect(isAgentBase('https://laptop.tail1234.ts.net:1')).toBe(true);
-		expect(isAgentBase('https://laptop.tail1234.ts.net:65535')).toBe(true);
 		expect(isAgentBase('http://127.0.0.1:4319')).toBe(true);
 		expect(isAgentBase('http://localhost:4319/')).toBe(true);
 		expect(setBaseUrl('https://laptop.tail1234.ts.net')).toBe('https://laptop.tail1234.ts.net');
@@ -49,7 +47,7 @@ describe('desktop agent connection', () => {
 		expect(wsUrl('/ws/metrics')).toBe('ws://localhost:4319/ws/metrics');
 	});
 
-	test('refuses arbitrary public hosts, invalid ports, non-HTTPS tailnet hosts and tampered storage', () => {
+	test('refuses arbitrary public hosts, disallowed ports, non-HTTPS tailnet hosts and tampered storage', () => {
 		stubStorage();
 		expect(isAgentBase('http://192.168.1.5:4319')).toBe(false);
 		expect(isAgentBase('http://127.0.0.1:8080')).toBe(false);
@@ -59,6 +57,10 @@ describe('desktop agent connection', () => {
 		expect(isAgentBase('https://ts.net')).toBe(false);
 		expect(isAgentBase('https://laptop.tail1234.ts.net.evil.example:8443')).toBe(false);
 		expect(isAgentBase('https://laptop.tail1234.ts.net:0')).toBe(false);
+		expect(isAgentBase('https://laptop.tail1234.ts.net:1')).toBe(false);
+		expect(isAgentBase('https://laptop.tail1234.ts.net:4319')).toBe(false);
+		expect(isAgentBase('https://laptop.tail1234.ts.net:8444')).toBe(false);
+		expect(isAgentBase('https://laptop.tail1234.ts.net:65535')).toBe(false);
 		expect(isAgentBase('https://laptop.tail1234.ts.net:65536')).toBe(false);
 		expect(isAgentBase('https://laptop.tail1234.ts.net:abc')).toBe(false);
 		expect(isAgentBase('https://laptop.tail1234.ts.net:8443/status')).toBe(false);
@@ -67,7 +69,7 @@ describe('desktop agent connection', () => {
 		expect(isAgentBase('https://laptop.tail1234.ts.net:8443#frag')).toBe(false);
 		expect(isAgentBase('wss://laptop.tail1234.ts.net:8443')).toBe(false);
 		expect(setBaseUrl('https://example.com:8443')).toBe(DEFAULT_BASE);
-		expect(setBaseUrl('https://laptop.tail1234.ts.net:0')).toBe(DEFAULT_BASE);
+		expect(setBaseUrl('https://laptop.tail1234.ts.net:8444')).toBe(DEFAULT_BASE);
 		expect(setBaseUrl('http://192.168.1.5:4319')).toBe(DEFAULT_BASE);
 		localStorage.setItem('laplink_base', 'https://evil.example:4319');
 		expect(baseUrl()).toBe(DEFAULT_BASE);

@@ -74,7 +74,7 @@
 
 	function commitBase(): boolean {
 		if (!isAgentBase(baseInput)) {
-			errorText = 'Base URL must be a Tailscale HTTPS MagicDNS address (https://<node>.<tailnet>.ts.net, optional port) or loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319) for local development.';
+			errorText = 'Base URL must be a Tailscale HTTPS MagicDNS address (https://<node>.<tailnet>.ts.net on port 443 or 8443) or loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319) for local development.';
 			return false;
 		}
 		session.base = setBaseUrl(baseInput);
@@ -172,7 +172,7 @@
 			<div class="grid gap-2">
 				<Label for="pair-base">Agent base URL</Label>
 				<Input id="pair-base" bind:value={baseInput} placeholder="https://<node>.<tailnet>.ts.net" aria-invalid={!isAgentBase(baseInput)} />
-				<p class="text-xs text-muted-foreground">Normal path: the Tailscale HTTPS MagicDNS URL from the laptop's qr_payload app_url (https://...ts.net), which works away from home on your tailnet; a private Serve URL may include an explicit port such as :8443. Loopback http://127.0.0.1:4319 is local dev only, matching the desktop CSP and HTTP capability.</p>
+				<p class="text-xs text-muted-foreground">Normal path: the Tailscale HTTPS MagicDNS URL from the laptop's qr_payload app_url (https://...ts.net), which works away from home on your tailnet; a private Serve URL may use port 8443 so an existing Funnel can keep 443. Loopback http://127.0.0.1:4319 is local dev only, matching the desktop CSP and HTTP capability.</p>
 			</div>
 			<div class="grid gap-2">
 				<Label for="pair-payload">qr_payload from the laptop (optional if session id and secret are filled)</Label>

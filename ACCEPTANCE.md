@@ -138,7 +138,7 @@ intent and command. Check each box only when the named human did it.
 ### Transport, phone pairing and the mobile-data journey
 
 - [ ] Human: install Tailscale on the laptop and the phone and log both into the same tailnet. Tailscale is absent on the build laptop today (`tailscale_absent` in doctor output).
-- [ ] Human: on the laptop run `tailscale serve --bg --https=443 http://127.0.0.1:4319` (Branch A). Read the MagicDNS name from `tailscale status --json`; no hostname is invented by the agent.
+- [ ] Human: on the laptop run `tailscale serve --bg --https=8443 http://127.0.0.1:4319` to serve Laplink privately while the unrelated public Funnel keeps port 443. Port 443 is available only if that Funnel is turned off first, in which case run `tailscale serve --bg --https=443 http://127.0.0.1:4319` instead (Branch A). Read the MagicDNS name from `tailscale status --json`; no hostname is invented by the agent.
 - [ ] Human: with the phone on mobile data (Wi-Fi off), pair a fresh device in the app using the code from `bun agent/src/cli.ts admin pair start --config ~/.config/laplink/config.json`, then confirm it on the laptop with `bun agent/src/cli.ts admin devices confirm <id> --read --write --control --config ~/.config/laplink/config.json`.
 - [ ] Human: watch the dashboard stream on mobile data; record path type (direct or relay), and compare the battery card with `cat /sys/class/power_supply/BAT0/capacity` on the laptop.
 - [ ] Human: in the app, browse a root and upload then download a file; record sizes, elapsed seconds and SHA-256 match per direction.
