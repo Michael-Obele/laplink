@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
 	DEFAULT_BASE,
 	baseUrl,
-	isLoopbackBase,
+	isAgentBase,
 	loadRoots,
 	parseRootLine,
 	setBaseUrl,
@@ -30,17 +30,39 @@ describe('desktop agent connection', () => {
 		expect(wsUrl('/ws/metrics')).toBe('ws://127.0.0.1:4319/ws/metrics');
 	});
 
-	test('refuses non-loopback base URLs and ignores tampered storage', () => {
+	test('accepts Tailscale HTTPS MagicDNS and loopback dev bases', () => {
 		stubStorage();
-		expect(isLoopbackBase('http://127.0.0.1:4319')).toBe(true);
-		expect(isLoopbackBase('http://localhost:4319/')).toBe(true);
-		expect(isLoopbackBase('http://192.168.1.5:4319')).toBe(false);
-		expect(isLoopbackBase('http://127.0.0.1:8080')).toBe(false);
-		expect(isLoopbackBase('https://127.0.0.1:4319')).toBe(false);
-		expect(setBaseUrl('http://192.168.1.5:4319')).toBe(DEFAULT_BASE);
+		expect(isAgentBase('https://laptop.ts.net')).toBe(true);
+		expect(isAgentBase('https://laptop.tail1234.ts.net')).toBe(true);
+		expect(isAgentBase('https://laptop.tail1234.ts.net/')).toBe(true);
+		expect(isAgentBase('https://laptop.tail1234.ts.net:443')).toBe(true);
+		expect(isAgentBase('http://127.0.0.1:4319')).toBe(true);
+		expect(isAgentBase('http://localhost:4319/')).toBe(true);
+		expect(setBaseUrl('https://laptop.tail1234.ts.net')).toBe('https://laptop.tail1234.ts.net');
+		expect(wsUrl('/ws/metrics')).toBe('wss://laptop.tail1234.ts.net/ws/metrics');
 		expect(setBaseUrl('http://localhost:4319')).toBe('http://localhost:4319');
-		expect(localStorage.setItem('laplink_base', 'http://evil.example:4319'));
+		expect(wsUrl('/ws/metrics')).toBe('ws://localhost:4319/ws/metrics');
+	});
+
+	test('refuses arbitrary public hosts, non-HTTPS tailnet hosts and tampered storage', () => {
+		stubStorage();
+		expect(isAgentBase('http://192.168.1.5:4319')).toBe(false);
+		expect(isAgentBase('http://127.0.0.1:8080')).toBe(false);
+		expect(isAgentBase('https://127.0.0.1:4319')).toBe(false);
+		expect(isAgentBase('https://example.com')).toBe(false);
+		expect(isAgentBase('https://ts.net')).toBe(false);
+		expect(isAgentBase('https://laptop.tail1234.ts.net.evil.example')).toBe(false);
+		expect(isAgentBase('https://laptop.tail1234.ts.net:8443')).toBe(false);
+		expect(isAgentBase('https://laptop.tail1234.ts.net/status')).toBe(false);
+		expect(isAgentBase('https://user@laptop.tail1234.ts.net')).toBe(false);
+		expect(isAgentBase('https://laptop.tail1234.ts.net?x=1')).toBe(false);
+		expect(isAgentBase('wss://laptop.tail1234.ts.net')).toBe(false);
+		expect(setBaseUrl('https://example.com')).toBe(DEFAULT_BASE);
+		expect(setBaseUrl('http://192.168.1.5:4319')).toBe(DEFAULT_BASE);
+		localStorage.setItem('laplink_base', 'https://evil.example:4319');
 		expect(baseUrl()).toBe(DEFAULT_BASE);
+		localStorage.setItem('laplink_base', 'https://laptop.tail1234.ts.net');
+		expect(baseUrl()).toBe('https://laptop.tail1234.ts.net');
 	});
 
 	test('starts with no roots and stores writable flags', () => {

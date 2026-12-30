@@ -14,6 +14,16 @@
 	const eyeOffIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2"/><path d="M6.6 6.6C3.7 8.5 2 12 2 12s3.6 7 10 7c1.6 0 3-.4 4.3-1"/><path d="m2 2 20 20"/></svg>';
 	const qrIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" style="fill:none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M20 14v3"/><path d="M14 20h3"/><path d="M20 20h1"/></svg>';
 
+	// MagicDNS HTTPS URL printed by laplink admin pair start as app_url.
+	const APP_URL_RE = /^https:\/\/[a-z0-9.-]+\.ts\.net$/;
+	const LOOPBACK_BASE_RE = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/;
+	const APP_URL_NOTICE =
+		'Pairing payload app_url must be an HTTPS Tailscale MagicDNS address ending in .ts.net, with no userinfo, path or query. Your current base URL and session fields were kept.';
+
+	function isReplaceableBase(value: string): boolean {
+		return !value || value === 'https://localhost' || LOOPBACK_BASE_RE.test(value);
+	}
+
 	let revealSecret = $state(false);
 	let revealToken = $state(false);
 	let stage = $state<Stage>('idle');
@@ -132,7 +142,7 @@
 					if (!parsePayload()) {
 						stopScan();
 						scanState = 'invalid';
-						scanNotice = 'QR decoded, but it is not a valid qr_payload. Paste the qr_payload line or try again.';
+						scanNotice = message || 'QR decoded, but it is not a valid qr_payload. Paste the qr_payload line or try again.';
 						return;
 					}
 					closeScan();
@@ -162,19 +172,32 @@
 		}
 		try {
 			const parsed = JSON.parse(payloadText.slice(from, to + 1)) as Record<string, unknown>;
+			let payloadBase: string | null = null;
 			if (parsed.address !== undefined || parsed.port !== undefined) {
 				const address = parsed.address;
 				if ((address !== '127.0.0.1' && address !== 'localhost') || parsed.port !== 4319) {
 					tell('Pairing payload must point at loopback 127.0.0.1 or localhost on port 4319. Your current base URL was kept.');
 					return false;
 				}
-				const payloadBase = 'http://' + String(address) + ':4319';
+				payloadBase = 'http://' + String(address) + ':4319';
+			}
+			let appUrl: string | null = null;
+			if (parsed.app_url !== undefined) {
+				if (typeof parsed.app_url !== 'string' || !APP_URL_RE.test(parsed.app_url)) {
+					tell(APP_URL_NOTICE);
+					return false;
+				}
+				appUrl = parsed.app_url;
+			}
+			const targetBase = appUrl ?? payloadBase;
+			if (targetBase) {
 				const currentBase = baseUrl.trim().replace(/\/+$/, '');
-				// The laptop CLI prints its loopback address. On a phone over Tailscale
-				// Serve the user's custom HTTPS base must win over that loopback URL.
-				if (!currentBase || currentBase === 'https://localhost' || currentBase === payloadBase) {
-					baseUrl = payloadBase;
-					session.base = saveBase(payloadBase);
+				// The normal flow uses the Tailscale HTTPS app_url from the payload.
+				// Loopback is only for local development; a deliberate custom HTTPS
+				// base must win over both.
+				if (isReplaceableBase(currentBase)) {
+					baseUrl = targetBase;
+					session.base = saveBase(targetBase);
 				}
 			}
 			if (typeof parsed.session_id === 'string') sessionId = parsed.session_id;
@@ -289,7 +312,7 @@
 
 <div class="space-y-4">
 	<Card variant="filled" headline="Pair this device">
-		<p class="mb-4 text-body-medium text-on-surface-variant">On the laptop run laplink admin pair start, then scan its QR code or paste its qr_payload line here. The six-digit code is confirmed at the PC terminal; scopes are granted there only.</p>
+		<p class="mb-4 text-body-medium text-on-surface-variant">On the laptop run laplink admin pair start, then scan its QR code or paste its qr_payload line here. The payload carries an HTTPS Tailscale MagicDNS address so this app works away from home over the internet on the same tailnet. The six-digit code is confirmed at the PC terminal; scopes are granted there only.</p>
 		{#snippet headerAction()}
 			<span
 				class="rounded-pill px-3 py-1 text-label-medium font-medium"
@@ -310,7 +333,7 @@
 						rows={3}
 						label="qr_payload from the laptop"
 						bind:value={payloadText}
-						supportingText={'Paste the full qr_payload line, e.g. {"session_id":"ses_...","secret":"..."}'}
+						supportingText={'Paste the full qr_payload line, e.g. {"session_id":"ses_...","secret":"...","app_url":"https://<node>.<tailnet>.ts.net"}'}
 					/>
 				</div>
 				<Button variant="outlined" size="m" icon={qrIcon} onclick={() => void openScan()} disabled={scanOpen}>Scan QR</Button>
@@ -336,9 +359,9 @@
 				<TextField label="Device name" bind:value={name} supportingText="How this phone appears in Devices." />
 			</div>
 			<TextField
-				label="Agent base URL (local only)"
+				label="Agent base URL"
 				bind:value={baseUrl}
-				supportingText="Stored in localStorage as laplink_base. The payload address and port prefill this field only when it is empty or still the default."
+				supportingText="Stored in localStorage as laplink_base. The qr_payload app_url fills this with the Tailscale HTTPS address; loopback is only for local development."
 			/>
 			{#if message}<Notice tone={stage === 'dead' ? 'error' : 'info'} message={message} />{/if}
 		</div>

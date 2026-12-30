@@ -8,7 +8,7 @@ The design contract and tokens live in `DESIGN.md` and `tokens.tokens.json`.
 
 - Bun (installs frontend dependencies and runs the Vite dev server).
 - Rust and Cargo, plus the Linux WebKitGTK and GTK development libraries required by Tauri v2 (`webkit2gtk-4.1`, `gtk+-3.0`, `libsoup-3.0`).
-- A running Laplink agent on this machine. The default base URL is `http://127.0.0.1:4319`.
+- A running Laplink agent on the laptop, published on your tailnet with Tailscale Serve (`tailscale serve --bg --https=443 http://127.0.0.1:4319`). The normal base URL is the laptop's Tailscale HTTPS MagicDNS address (`https://<node>.<tailnet>.ts.net`), which works away from home on your tailnet. The default `http://127.0.0.1:4319` is local development only.
 
 ## Development
 
@@ -25,7 +25,7 @@ cd desktop
 bun run dev
 ```
 
-The desktop talks to the loopback agent through the scoped `tauri-plugin-http` capability, so cross-origin requests from the Vite origin work inside the webview. The `http:default` capability allows only `http://127.0.0.1:*` and `http://localhost:*`.
+The desktop talks to the agent through the scoped `tauri-plugin-http` capability, so cross-origin requests from the Vite origin work inside the webview. The `http:default` capability allows `https://*.ts.net` for Tailscale HTTPS MagicDNS (the normal path, including multi-label names like `<node>.<tailnet>.ts.net`) plus `http://127.0.0.1:*` and `http://localhost:*` for local development. The `connect-src` CSP mirrors those origins with `https://*.ts.net wss://*.ts.net` and loopback http/ws; arbitrary public hosts are refused. Settings and Pair validate the base URL the same way, and the qr_payload `app_url` fills the Tailscale HTTPS base automatically.
 
 In debug builds the app registers `tauri-plugin-mcp-bridge` (with `withGlobalTauri: true` and `mcp-bridge:default`), which listens on port 9223 for the `tauri-dev` MCP driver. Release builds do not include the bridge.
 
@@ -47,7 +47,7 @@ bunx @tauri-apps/cli build
 
 The app keeps its connection settings in the webview `localStorage`, not in the agent database:
 
-- `laplink_base`: agent base URL, defaults to `http://127.0.0.1:4319`.
+- `laplink_base`: agent base URL — normally the Tailscale HTTPS MagicDNS URL (`https://<node>.<tailnet>.ts.net`) from pairing; defaults to `http://127.0.0.1:4319` for local development.
 - `laplink_token`: device bearer token from pairing or rotate.
 - `laplink_device_id` and `laplink_scopes`: paired device id and granted scopes.
 - `laplink_roots`: root ids defined in `~/.config/laplink/config.json` on the laptop, used by the Files destination. The agent enforces the real paths.

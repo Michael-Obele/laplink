@@ -9,7 +9,7 @@
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { Separator } from '$lib/components/ui/separator/index.js';
 	import { Skeleton } from '$lib/components/ui/skeleton/index.js';
-	import { apiRequest, errorMessage, isLoopbackBase, loadRoots, parseRootLine, setRoots, setToken } from '$lib/api.ts';
+	import { apiRequest, errorMessage, isAgentBase, loadRoots, parseRootLine, setRoots, setToken } from '$lib/api.ts';
 	import { clearPairing, session, syncSession, updateBase } from '$lib/session.svelte.ts';
 	import type { StatusSample } from '$lib/types.ts';
 	import { CircleCheck, CircleExclamationPoint, KeyRound, Link, RefreshCw } from '@lucide/svelte';
@@ -54,8 +54,8 @@
 	}
 
 	function saveConnection(): void {
-		if (!isLoopbackBase(baseInput)) {
-			errorText = 'Base URL must be loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319), matching the desktop CSP.';
+		if (!isAgentBase(baseInput)) {
+			errorText = 'Base URL must be a Tailscale HTTPS MagicDNS address (https://<node>.<tailnet>.ts.net) or loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319) for local development, matching the desktop CSP.';
 			return;
 		}
 		session.base = updateBase(baseInput);
@@ -87,7 +87,7 @@
 			<Card.Root>
 				<Card.Header>
 					<Card.Title>Agent connection</Card.Title>
-					<Card.Description>Base URL defaults to the local laptop agent. Token is kept in local storage on this machine.</Card.Description>
+					<Card.Description>Use the Tailscale HTTPS MagicDNS URL for normal use, including away from home on your tailnet. Loopback is local dev only. Token is kept in local storage on this machine.</Card.Description>
 				</Card.Header>
 				<Card.Content class="space-y-4">
 					{#if errorText}<Alert.Root variant="destructive"><CircleExclamationPoint class="size-4" /><Alert.Title>Connection failed</Alert.Title><Alert.Description>{errorText}</Alert.Description></Alert.Root>{/if}
@@ -95,8 +95,8 @@
 
 					<div class="grid gap-2">
 						<Label for="settings-base">Base URL</Label>
-						<Input id="settings-base" bind:value={baseInput} placeholder="http://127.0.0.1:4319" aria-invalid={!isLoopbackBase(baseInput)} />
-						<p class="text-xs text-muted-foreground">Loopback only: http://127.0.0.1:4319 or http://localhost:4319. The desktop CSP and HTTP capability pin the laptop agent to loopback port 4319, so other bases are refused.</p>
+						<Input id="settings-base" bind:value={baseInput} placeholder="https://<node>.<tailnet>.ts.net" aria-invalid={!isAgentBase(baseInput)} />
+						<p class="text-xs text-muted-foreground">Normal path: your laptop's Tailscale HTTPS MagicDNS URL (https://...ts.net), which works away from home on your tailnet. Loopback http://127.0.0.1:4319 or http://localhost:4319 is local dev only. The desktop CSP and HTTP capability refuse other hosts.</p>
 					</div>
 					<div class="grid gap-2">
 						<Label for="settings-token">Device token</Label>

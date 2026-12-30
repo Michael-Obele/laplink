@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ConfigError, loadConfig, resolveRoots, saveConfig, type AgentConfig } from "./config.ts";
 import { AgentStore, mintToken, randomId, parseScopes, type AuditRow } from "./store.ts";
-import { SFTP_KEY_WARNING, SftpError, ensureKeypair, rotateKeypair, sftpPaths, sftpSettings, sftpState, syncSidecar, type SyncResult } from "./sftp.ts";
+import { HostHintResolver, SFTP_KEY_WARNING, SftpError, ensureKeypair, rotateKeypair, sftpPaths, sftpSettings, sftpState, syncSidecar, type SyncResult } from "./sftp.ts";
 import { resolveProgram } from "./programs.ts";
 import * as QRCode from "qrcode";
 
@@ -106,15 +106,26 @@ try {
       { device_id: null, path: sessionId, action: "pair_start", bytes: 0, result: "ok", created_at: now() },
       () => store.createPairing(sessionId, secret, code, config.pairing_ttl_seconds * 1000),
     );
+    // MagicDNS name from tailscale status --json, never hardcoded or guessed.
+    // LAPLINK_TAILSCALE_PROGRAM is the injectable seam for tests and custom installs.
+    const tailscaleProgram = process.env.LAPLINK_TAILSCALE_PROGRAM !== undefined
+      ? (process.env.LAPLINK_TAILSCALE_PROGRAM || null)
+      : resolveProgram("tailscale");
+    const hint = new HostHintResolver(tailscaleProgram).resolve();
+    const appUrl = hint.host ? `https://${hint.host}` : null;
     const port = Number(process.env.LAPLINK_PORT) || 4319;
-    const payload = { session_id: sessionId, secret, address: "127.0.0.1", port };
+    const payload: Record<string, unknown> = { session_id: sessionId, secret, address: "127.0.0.1", port };
+    if (appUrl) payload.app_url = appUrl;
+    const payloadJson = JSON.stringify(payload);
     console.log(`session_id: ${sessionId}`);
     console.log(`code: ${code}`);
     console.log(`secret: ${secret}`);
-    console.log(`qr_payload: ${JSON.stringify(payload)}`);
+    if (appUrl) console.log(`app_url: ${appUrl}`);
+    else console.error("hint: Tailscale Serve is needed for remote pairing (tailscale serve --bg --https=443 http://127.0.0.1:4319)");
+    console.log(`qr_payload: ${payloadJson}`);
     // Scannable terminal QR for the exact qr_payload string above.
     try {
-      const qr = await QRCode.toString(JSON.stringify(payload), { type: "terminal", small: true, margin: 1 });
+      const qr = await QRCode.toString(payloadJson, { type: "terminal", small: true, margin: 1 });
       console.log("");
       console.log(qr);
     } catch {

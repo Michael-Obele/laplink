@@ -1,5 +1,6 @@
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 
+// Local dev fallback. Normal use stores the Tailscale HTTPS MagicDNS base in localStorage.
 export const DEFAULT_BASE = 'http://127.0.0.1:4319';
 
 // WebKit enforces CORS on cross-origin fetch from the devUrl origin to the
@@ -34,16 +35,23 @@ export function storeValue(key: keyof typeof KEYS, value: string | null): void {
 	else localStorage.setItem(KEYS[key], value);
 }
 
-// The Tauri CSP and HTTP capability pin the agent to loopback port 4319.
+// The Tauri CSP and HTTP capability pin the agent to Tailscale HTTPS MagicDNS
+// (*.ts.net) for normal use and loopback port 4319 for local development.
 // Refuse any other base so the UI cannot silently diverge from that config.
-export function isLoopbackBase(value: string): boolean {
+const TAILSCALE_HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+ts\.net$/i;
+
+export function isAgentBase(value: string): boolean {
 	try {
 		const url = new URL(clean(value));
-		if (url.protocol !== 'http:') return false;
-		if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') return false;
-		if (url.port !== '4319') return false;
 		if (url.pathname !== '/' && url.pathname !== '') return false;
-		return !url.search && !url.hash && !url.username && !url.password;
+		if (url.search || url.hash || url.username || url.password) return false;
+		if (url.protocol === 'https:') {
+			return (url.port === '' || url.port === '443') && TAILSCALE_HOST_RE.test(url.hostname);
+		}
+		if (url.protocol === 'http:') {
+			return url.port === '4319' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
+		}
+		return false;
 	} catch {
 		return false;
 	}
@@ -51,12 +59,12 @@ export function isLoopbackBase(value: string): boolean {
 
 export function baseUrl(): string {
 	const saved = clean(loadStored('base'));
-	return saved && isLoopbackBase(saved) ? saved : DEFAULT_BASE;
+	return saved && isAgentBase(saved) ? saved : DEFAULT_BASE;
 }
 
 export function setBaseUrl(value: string): string {
 	const next = clean(value) || DEFAULT_BASE;
-	if (!isLoopbackBase(next)) return baseUrl();
+	if (!isAgentBase(next)) return baseUrl();
 	storeValue('base', next);
 	return next;
 }

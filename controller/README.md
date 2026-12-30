@@ -19,10 +19,21 @@ bun run preview    # serve build/ locally for a smoke check
 
 ## API base
 
-In production the agent serves this app, so the base is same-origin. For dev or
-testing against an agent on another origin, resolution order is:
+The normal flow is to scan the QR code or paste the `qr_payload` line printed by
+`laplink admin pair start` on the laptop (Pair destination). That payload carries
+`app_url`, an HTTPS Tailscale MagicDNS address ending in `.ts.net`, and Pair
+sets the base to it when the current base is empty, still the default, or a
+loopback URL. The phone then reaches the agent over the internet on the same
+tailnet, away from home. A deliberately custom HTTPS base is preserved.
 
-1. `localStorage.laplink_base` (set in Settings, labelled local only)
+Loopback (`http://127.0.0.1:4319` or `http://localhost:4319`) is valid only for
+local development and USB tests, where the agent binds `127.0.0.1:4319`. Payload
+`address`/`port` fields are still checked against that loopback pair; an invalid
+`app_url` is refused before session id or secret are applied.
+
+Other base resolution follows this order:
+
+1. `localStorage.laplink_base` (set in Settings, or by Pair from `app_url`)
 2. `?base=` URL parameter (persisted to localStorage on first use)
 3. Same-origin (`window.location.origin`)
 
@@ -37,15 +48,18 @@ bunx cap sync
 cd android && ./gradlew assembleDebug   # APK at android/app/build/outputs/apk/debug/
 ```
 
-In the wrapped app the agent base must be set in Pair or Settings (stored as
-`laplink_base`). With nothing saved, the base falls back to the bundled app
-origin, which cannot reach the agent. Because mixed content is off
-(`allowMixedContent: false` in `capacitor.config.ts`), the saved base must be
-HTTPS, for example the Tailscale Serve address. The phone card then reads the
-real phone battery and model through the Device plugin, and a laptop battery
-at 20% or below while discharging raises a local notification when permission
-is granted. Opening the Android project in an IDE needs Android Studio Otter
-2025.2.1 or newer; the Gradle command above does not.
+In the wrapped app, scan the QR code from `laplink admin pair start` or paste
+its `qr_payload` on the Pair destination. Pair uses the payload's `app_url`
+Tailscale HTTPS address and saves it as `laplink_base`, so the app works away
+from home over the internet on the same tailnet. With nothing saved, the base
+falls back to the bundled app origin, which cannot reach the agent. Because
+mixed content is off (`allowMixedContent: false` in `capacitor.config.ts`), the
+saved base must be HTTPS; a loopback address works only for local development
+and USB tests. The phone card then reads the real phone battery and model
+through the Device plugin, and a laptop battery at 20% or below while
+discharging raises a local notification when permission is granted. Opening the
+Android project in an IDE needs Android Studio Otter 2025.2.1 or newer; the
+Gradle command above does not.
 
 ## Surfaces
 

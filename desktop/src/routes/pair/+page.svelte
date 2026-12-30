@@ -7,8 +7,8 @@
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
 	import { Separator } from '$lib/components/ui/separator/index.js';
-	import { apiRequest, errorMessage, isLoopbackBase, setBaseUrl } from '$lib/api.ts';
-	import { savePairing, session, syncSession } from '$lib/session.svelte.ts';
+	import { apiRequest, errorMessage, isAgentBase, setBaseUrl } from '$lib/api.ts';
+	import { savePairing, session, syncSession, updateBase } from '$lib/session.svelte.ts';
 	import { CircleCheck, CircleExclamationPoint, Link } from '@lucide/svelte';
 
 	type Stage = 'idle' | 'starting' | 'started' | 'submitting' | 'pending' | 'enabled' | 'dead';
@@ -45,16 +45,24 @@
 		}
 		try {
 			const parsed = JSON.parse(payloadText.slice(from, to + 1)) as Record<string, unknown>;
-			if (typeof parsed.session_id === 'string') sessionId = parsed.session_id;
-			if (typeof parsed.secret === 'string') secret = parsed.secret;
-			if (typeof parsed.address === 'string' && typeof parsed.port === 'number') {
-				const payloadBase = `http://${parsed.address}:${parsed.port}`;
-				if (!isLoopbackBase(payloadBase)) {
+			let payloadBase = '';
+			if (parsed.app_url !== undefined) {
+				if (typeof parsed.app_url !== 'string' || !isAgentBase(parsed.app_url)) {
+					errorText = 'Pairing payload app_url must be an HTTPS Tailscale MagicDNS address ending in .ts.net, with no userinfo, path or query.';
+					return false;
+				}
+				payloadBase = parsed.app_url;
+			} else if (parsed.address !== undefined || parsed.port !== undefined) {
+				payloadBase = `http://${String(parsed.address)}:${String(parsed.port)}`;
+				if (!isAgentBase(payloadBase)) {
 					errorText = 'Pairing payload must point at the loopback agent on port 4319 (127.0.0.1 or localhost).';
 					return false;
 				}
-				setBaseUrl(payloadBase);
-				baseInput = session.base;
+			}
+			if (typeof parsed.session_id === 'string') sessionId = parsed.session_id;
+			if (typeof parsed.secret === 'string') secret = parsed.secret;
+			if (payloadBase) {
+				baseInput = updateBase(payloadBase);
 				syncSession();
 			}
 			return true;
@@ -65,8 +73,8 @@
 	}
 
 	function commitBase(): boolean {
-		if (!isLoopbackBase(baseInput)) {
-			errorText = 'Base URL must be loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319).';
+		if (!isAgentBase(baseInput)) {
+			errorText = 'Base URL must be a Tailscale HTTPS MagicDNS address (https://<node>.<tailnet>.ts.net) or loopback port 4319 (http://127.0.0.1:4319 or http://localhost:4319) for local development.';
 			return false;
 		}
 		session.base = setBaseUrl(baseInput);
@@ -155,7 +163,7 @@
 	<Card.Root>
 		<Card.Header>
 			<Card.Title>Pair this desktop</Card.Title>
-			<Card.Description>Start pairing at the laptop with <span class="font-mono text-foreground">laplink admin pair start</span>, then paste its qr_payload below.</Card.Description>
+			<Card.Description>Start pairing at the laptop with <span class="font-mono text-foreground">laplink admin pair start</span>, then paste its qr_payload below. Its Tailscale HTTPS app_url sets the normal remote connection; loopback is local dev only.</Card.Description>
 		</Card.Header>
 		<Card.Content class="space-y-4">
 			{#if errorText}<Alert.Root variant="destructive"><CircleExclamationPoint class="size-4" /><Alert.Title>Pairing error</Alert.Title><Alert.Description>{errorText}</Alert.Description></Alert.Root>{/if}
@@ -163,8 +171,8 @@
 
 			<div class="grid gap-2">
 				<Label for="pair-base">Agent base URL</Label>
-				<Input id="pair-base" bind:value={baseInput} placeholder="http://127.0.0.1:4319" aria-invalid={!isLoopbackBase(baseInput)} />
-				<p class="text-xs text-muted-foreground">Loopback port 4319 only, matching the desktop CSP and HTTP capability.</p>
+				<Input id="pair-base" bind:value={baseInput} placeholder="https://<node>.<tailnet>.ts.net" aria-invalid={!isAgentBase(baseInput)} />
+				<p class="text-xs text-muted-foreground">Normal path: the Tailscale HTTPS MagicDNS URL from the laptop's qr_payload app_url (https://...ts.net), which works away from home on your tailnet. Loopback http://127.0.0.1:4319 is local dev only, matching the desktop CSP and HTTP capability.</p>
 			</div>
 			<div class="grid gap-2">
 				<Label for="pair-payload">qr_payload from the laptop (optional if session id and secret are filled)</Label>
@@ -173,7 +181,7 @@
 					bind:value={payloadText}
 					rows="3"
 					class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground"
-					placeholder={'{"session_id":"...","secret":"...","address":"127.0.0.1","port":4319}'}
+					placeholder={'{"session_id":"...","secret":"...","app_url":"https://<node>.<tailnet>.ts.net"}'}
 				></textarea>
 			</div>
 			<div class="grid gap-3 sm:grid-cols-2">

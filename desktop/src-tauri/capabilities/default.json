@@ -9,6 +9,7 @@
     {
       "identifier": "http:default",
       "allow": [
+        { "url": "https://*.ts.net" },
         { "url": "http://127.0.0.1:*" },
         { "url": "http://localhost:*" }
       ]

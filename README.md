@@ -9,9 +9,9 @@ back to it.
 
 Laplink is a small Bun service (the agent) on the laptop plus two clients:
 the phone app (the controller) and a Linux desktop app. The agent binds
-to loopback only and serves the phone app itself; exposure to the phone
-is decided outside the agent (Tailscale Serve by default, costing $0
-setup; see Safety). The phone app is one static SvelteKit build: a web
+to loopback only on the laptop; Tailscale Serve publishes it on your
+tailnet at an HTTPS address that works from anywhere on the internet,
+including mobile data, at $0 setup (see Safety). The phone app is one static SvelteKit build: a web
 app in any browser, wrapped with Capacitor as the Android app (Android
 only, no iOS build exists). The desktop app is a Tauri v2 shell for
 Linux. SFTP is served by
@@ -20,7 +20,7 @@ a separate sidecar on the tailnet port 2222, never through the app path.
 - `agent/` the laptop service: metrics stream, file API, terminal, power,
   speed test, pairing, audit log. See `agent/README.md`.
 - `controller/` the phone/browser app, built with Material 3 Expressive and wrapped with Capacitor for Android. See `controller/README.md` and `controller/DESIGN.md`.
-- `desktop/` the Linux desktop app: Tauri v2 shell with shadcn-svelte components, talking to the same agent on loopback. See `desktop/README.md` and `desktop/DESIGN.md`.
+- `desktop/` the Linux desktop app: Tauri v2 shell with shadcn-svelte components, talking to the same agent on loopback or over your tailnet HTTPS address. See `desktop/README.md` and `desktop/DESIGN.md`.
 - `packaging/` Linux systemd user service: install, uninstall, support.
 - `scripts/journey.ts` scripted local acceptance journey (see
   ACCEPTANCE.md). `ACCEPTANCE.md` scores every promise below against
@@ -87,12 +87,14 @@ You need Bun. From a checkout of this repo:
    `cd controller && bun run build && bunx cap sync`, then
    `cd android && ./gradlew assembleDebug` (the APK lands in
    `android/app/build/outputs/apk/debug/`). Android only, no iOS build.
-   For USB trials without Tailscale, `adb reverse tcp:4319 tcp:4319`
-   and open `http://127.0.0.1:4319/` on the phone instead.
+   Tailscale Serve is reachable from anywhere on the internet while both
+   laptop and phone are signed into the same tailnet; you do not need to be
+   at home or on the same Wi-Fi. The loopback address is only the agent's
+   internal bind, never the address you use in the apps. For local
+   development trials only, `adb reverse tcp:4319 tcp:4319` and open
+   `http://127.0.0.1:4319/` in a phone browser.
 
-6. Pair the phone. In the app's Pair screen, set Agent base URL to your
-   `https://<magicdns>` address (or `http://127.0.0.1:4319` over USB),
-   then on the laptop run:
+6. Pair the phone. On the laptop run:
 
    ```
    bun agent/src/cli.ts admin pair start --config ~/.config/laplink/config.json
