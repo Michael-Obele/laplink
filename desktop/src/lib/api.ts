@@ -97,6 +97,19 @@ export interface RootChoice {
 	writable: boolean;
 }
 
+function dedupeRoots(roots: RootChoice[]): RootChoice[] {
+	const byId = new Map<string, RootChoice>();
+	for (const root of roots) {
+		const id = root.id.trim();
+		if (!id) continue;
+		const previous = byId.get(id);
+		// If an id appears in both read and write lists, writable wins so an
+		// owner's write grant is not silently downgraded to read-only.
+		byId.set(id, { id, writable: (previous?.writable ?? false) || root.writable });
+	}
+	return [...byId.values()];
+}
+
 // The agent does not publish root ids over HTTP, so this desktop stores the
 // ids the owner enters in Settings along with their writable flag. Local only.
 export function loadRoots(): RootChoice[] {
@@ -105,25 +118,26 @@ export function loadRoots(): RootChoice[] {
 	try {
 		const parsed: unknown = JSON.parse(raw);
 		if (!Array.isArray(parsed)) return [];
-		return parsed
-			.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
-			.map((row) => ({ id: String(row.id ?? ''), writable: row.writable === true }))
-			.filter((row) => row.id.length > 0);
+		return dedupeRoots(
+			parsed
+				.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
+				.map((row) => ({ id: String(row.id ?? ''), writable: row.writable === true }))
+		);
 	} catch {
 		return [];
 	}
 }
 
 export function setRoots(roots: RootChoice[]): void {
-	storeValue('roots', JSON.stringify(roots.filter((r) => r.id.trim().length > 0)));
+	storeValue('roots', JSON.stringify(dedupeRoots(roots)));
 }
 
 export function parseRootLine(value: string, writable: boolean): RootChoice[] {
-	return value
-		.split(/[\n,]/)
-		.map((id) => id.trim())
-		.filter(Boolean)
-		.map((id) => ({ id, writable }));
+	return dedupeRoots(
+		value
+			.split(/[\n,]/)
+			.map((id) => ({ id: id.trim(), writable }))
+	);
 }
 
 export interface ApiResult<T> {

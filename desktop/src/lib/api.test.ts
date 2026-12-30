@@ -57,6 +57,33 @@ describe('desktop agent connection', () => {
 		]);
 	});
 
+	test('dedupes root ids within and across read and write lists', () => {
+		stubStorage();
+		expect(parseRootLine('photos, photos, docs', false)).toEqual([
+			{ id: 'photos', writable: false },
+			{ id: 'docs', writable: false }
+		]);
+		const merged = [
+			...parseRootLine('photos, downloads, photos', false),
+			...parseRootLine('downloads, downloads', true)
+		];
+		setRoots(merged);
+		expect(loadRoots()).toEqual([
+			{ id: 'photos', writable: false },
+			{ id: 'downloads', writable: true }
+		]);
+		localStorage.setItem('laplink_roots', JSON.stringify([
+			{ id: 'photos', writable: false },
+			{ id: 'photos', writable: false },
+			{ id: 'downloads', writable: false },
+			{ id: 'downloads', writable: true }
+		]));
+		expect(loadRoots()).toEqual([
+			{ id: 'photos', writable: false },
+			{ id: 'downloads', writable: true }
+		]);
+	});
+
 	test('streaming SHA-256 matches WebCrypto', async () => {
 		const data = new Uint8Array(200_003);
 		for (let i = 0; i < data.length; i++) data[i] = (i * 31 + 7) % 251;

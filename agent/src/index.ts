@@ -99,8 +99,9 @@ const API_PREFIXES = new Set(["status", "files", "devices", "ws", "power", "spee
 // while calling the agent on 127.0.0.1:4319 or https://<tailnet>:443.
 // CORS is limited to those WebView origins.
 const CORS_ALLOWED_ORIGINS = new Set(["https://localhost", "http://localhost", "capacitor://localhost"]);
+const CORS_ALLOW_METHODS = "GET, POST, PUT, OPTIONS";
 const CORS_PREFLIGHT_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": CORS_ALLOW_METHODS,
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
   "Access-Control-Max-Age": "600",
 };
@@ -113,7 +114,10 @@ function withCors(response: Response, request: Request): Response {
   const headers = new Headers(response.headers);
   headers.set("Vary", "Origin");
   const origin = allowedCorsOrigin(request);
-  if (origin) headers.set("Access-Control-Allow-Origin", origin);
+  if (origin) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Access-Control-Allow-Methods", CORS_ALLOW_METHODS);
+  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 

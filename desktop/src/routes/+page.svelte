@@ -105,9 +105,9 @@
 	function connect(): void {
 		if (stopped || !session.token) return;
 		if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
-		const wasLive = session.connection === 'live';
 		session.connection = attempt === 0 ? 'connecting' : 'reconnecting';
 		detachSocket();
+		let extrasRefreshed = false;
 		const ws = new WebSocket(wsUrl('/ws/metrics'));
 		socket = ws;
 		ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: session.token }));
@@ -120,7 +120,12 @@
 				history = [...history, next].slice(-120);
 				attempt = 0;
 				session.connection = 'live';
-				if (!wasLive) void refreshStatusExtras();
+				// WS /status extras are not in the metrics frame, so refresh once
+				// after this socket becomes live, then on the 30s statusTicker.
+				if (!extrasRefreshed) {
+					extrasRefreshed = true;
+					void refreshStatusExtras();
+				}
 			} catch { /* ignore malformed frame */ }
 		};
 		ws.onclose = () => {

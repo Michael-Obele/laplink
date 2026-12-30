@@ -21,7 +21,7 @@ prove it; the journey did not re-assert it field by field.
 | # | Promise (plan README / root README) | Evidence | Score |
 | --- | --- | --- | --- |
 | 1 | Laptop battery percent and state are the headline reading | Journey `status-battery`: `GET /status` 200 in 2ms, `battery.percent=97 state=charging` on this machine | Verified locally (this machine) |
-| 2 | Full metric set: CPU total/per-core, load, memory/swap, disk space and IO rates, network rates per interface, uptime, top processes, temperatures, agent liveness; null plus named reason where a reading does not exist | `/status` carries the full sample; reader and sample-shape coverage is in the agent suite (`bun test` 108 pass, 1060 expects). The journey asserted only battery and the sftp block field by field | Verified by suite |
+| 2 | Full metric set: CPU total/per-core, load, memory/swap, disk space and IO rates, network rates per interface, uptime, top processes, temperatures, agent liveness; null plus named reason where a reading does not exist | `/status` carries the full sample; reader and sample-shape coverage is in the agent suite (see the dated Task 9 snapshot under Commands and counts). The journey asserted only battery and the sftp block field by field | Verified by suite |
 | 3 | Metrics stream over WebSocket at 1 second samples; charts draw immediately from the retained ring | Journey `metrics-ws`: 6 samples collected over ~5s, seq 1..6, zero gaps, loopback | Partial: API stream shape verified locally for 5s; chart rendering, the 300s zero-loss gate and any phone path are parked |
 | 4 | The agent serves the controller app at `GET /` | Journey `status-battery` also fetched `GET /`: 200 `text/html` app shell from a source run. Task 6b additionally live-smoked the real build from the agent origin | Verified locally (source run). The compiled-binary install defect from Task 9 was fixed in Task 9b; see Defect below |
 | 5 | Pairing: start at the PC, code on the phone, confirm at the PC sets scopes (default read); a pending token unlocks nothing | Journey `pair`: real CLI `pair start`, API submit minted a pending token, pending `/status` 403 `device_pending`, CLI `devices confirm --read --write --control` granted exactly those scopes, confirmed `/status` 200 | Verified locally (scripted client, not a physical phone) |
@@ -187,7 +187,9 @@ intent and command. Check each box only when the named human did it.
 - [ ] Human: run `packaging/uninstall.sh` on a test folder and confirm nothing listens on 4319 or 2222 afterwards (`ss -tlnp`); config and database removal is the explicit `--purge-data` choice.
 - [ ] Human: for any future macOS/Windows support claim, produce one fixture row per system from a real machine (battery within 1 percent of the system reading; every other field a validated value or the null-plus-reason in `packaging/SUPPORT.md`). Until then the support statement stays Linux-only.
 
-## Commands and counts (Task 9 verification)
+## Snapshot: commands and counts (Task 9 verification, taken 2026-12-12)
+
+Snapshot of the 2026-12-12 build. Test, expect and byte counts below are historical measurements from that date, not current claims; rerun the commands to check the present tree.
 
 | Command | Result |
 | --- | --- |
@@ -198,7 +200,9 @@ intent and command. Check each box only when the named human did it.
 | `bun build --compile agent/src/index.ts --outfile /tmp/opencode/laplink-bin-smoke` | Built 109,320,368 bytes; temp-config smoke answered `/status` 401 unauthenticated and `GET /` 503 `shell_missing` (Defect above). Smoke binary removed after the check; nothing was installed |
 | `bun scripts/planctl.ts check` (AI-Plans root, read-only) | Exit 0: 65 plans, 0 errors, no Laplink findings (53 warnings belong to other plans) |
 
-## Whole-product and real device verification (2026-12-30)
+## Snapshot: whole-product and real device verification (taken 2026-12-30)
+
+Snapshot of the 2026-12-30 build. Test, expect and byte counts below are historical measurements from that date, not current claims; rerun the commands to check the present tree.
 
 | Command / check | Result |
 | --- | --- |

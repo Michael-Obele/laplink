@@ -113,8 +113,13 @@ try {
     console.log(`secret: ${secret}`);
     console.log(`qr_payload: ${JSON.stringify(payload)}`);
     // Scannable terminal QR for the exact qr_payload string above.
-    console.log("");
-    console.log(await QRCode.toString(JSON.stringify(payload), { type: "terminal", small: true, margin: 1 }));
+    try {
+      const qr = await QRCode.toString(JSON.stringify(payload), { type: "terminal", small: true, margin: 1 });
+      console.log("");
+      console.log(qr);
+    } catch {
+      console.error("warning: terminal QR rendering failed; use qr_payload above");
+    }
   }
 
   else if (group === "devices" && command === "list") {

@@ -26,11 +26,31 @@ test("CORS: OPTIONS preflight from Capacitor localhost origins returns 204 with 
       expect(response.status).toBe(204);
       expect(response.headers.get("access-control-allow-origin")).toBe(origin);
       expect(response.headers.get("vary")).toBe("Origin");
-      expect(response.headers.get("access-control-allow-methods")).toBe("GET, POST, OPTIONS");
+      expect(response.headers.get("access-control-allow-methods")).toBe("GET, POST, PUT, OPTIONS");
       expect(response.headers.get("access-control-allow-headers")).toBe("Authorization, Content-Type");
       expect(Number(response.headers.get("access-control-max-age"))).toBeGreaterThan(0);
       expect(Number(response.headers.get("access-control-max-age"))).toBeLessThanOrEqual(86400);
     }
+  } finally { agent.stop(); cleanup(dir); }
+});
+
+test("CORS: PUT preflight from https://localhost allows chunked upload method", async () => {
+  const dir = tempDir();
+  const { agent, base } = start(makeConfig(dir));
+  try {
+    const response = await fetch(`${base}/files/uploads/test-id/0`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://localhost",
+        "Access-Control-Request-Method": "PUT",
+        "Access-Control-Request-Headers": "authorization,content-type",
+      },
+    });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("access-control-allow-origin")).toBe("https://localhost");
+    expect(response.headers.get("access-control-allow-methods")).toContain("PUT");
+    expect(response.headers.get("access-control-allow-headers")).toBe("Authorization, Content-Type");
+    expect(response.headers.get("vary")).toBe("Origin");
   } finally { agent.stop(); cleanup(dir); }
 });
 
@@ -44,6 +64,7 @@ test("CORS: GET from Capacitor localhost origins carries the allow header, inclu
       const ok = await fetch(`${base}/status`, { headers: { ...auth(device.token), Origin: origin } });
       expect(ok.status).toBe(200);
       expect(ok.headers.get("access-control-allow-origin")).toBe(origin);
+      expect(ok.headers.get("access-control-allow-methods")).toBe("GET, POST, PUT, OPTIONS");
       expect(ok.headers.get("vary")).toBe("Origin");
 
       const denied = await fetch(`${base}/status`, { headers: { Origin: origin } });

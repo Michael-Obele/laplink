@@ -90,7 +90,6 @@
 						id="more-destinations"
 						icon={icons.more}
 						ariaLabel="More destinations"
-						aria-current={!primaryActive ? 'page' : undefined}
 						variant={primaryActive ? 'standard' : 'tonal'}
 						class={!primaryActive ? 'bg-secondary-container text-on-secondary-container' : undefined}
 						size="m"

@@ -77,8 +77,10 @@
 	}
 	/* Active destination distinctiveness (56x32 pill, 9999px radius, aria-current="page")
 	   is provided by material's navigation-bar/navigation-rail shadow styles. */
-	/* Overflow menu selected row uses the same secondary-container fill as the
-	   navigation active pill, instead of the default tertiary-container fill. */
+	/* Material's menu shadow root exposes part="menu", and its
+	   .mtrl-menu--vertical .mtrl-menu__item--selected rule reads these two
+	   variables. Override the default tertiary-container selection with the
+	   same secondary-container fill as the navigation active pill. */
 	m-menu::part(menu) {
 		--mtrl-menu-selected-container: var(--mtrl-sys-color-secondary-container);
 		--mtrl-menu-selected-label: var(--mtrl-sys-color-on-secondary-container);

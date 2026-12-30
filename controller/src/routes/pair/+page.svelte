@@ -162,10 +162,13 @@
 		}
 		try {
 			const parsed = JSON.parse(payloadText.slice(from, to + 1)) as Record<string, unknown>;
-			if (typeof parsed.session_id === 'string') sessionId = parsed.session_id;
-			if (typeof parsed.secret === 'string') secret = parsed.secret;
-			if (typeof parsed.address === 'string' && typeof parsed.port === 'number') {
-				const payloadBase = 'http://' + parsed.address + ':' + String(parsed.port);
+			if (parsed.address !== undefined || parsed.port !== undefined) {
+				const address = parsed.address;
+				if ((address !== '127.0.0.1' && address !== 'localhost') || parsed.port !== 4319) {
+					tell('Pairing payload must point at loopback 127.0.0.1 or localhost on port 4319. Your current base URL was kept.');
+					return false;
+				}
+				const payloadBase = 'http://' + String(address) + ':4319';
 				const currentBase = baseUrl.trim().replace(/\/+$/, '');
 				// The laptop CLI prints its loopback address. On a phone over Tailscale
 				// Serve the user's custom HTTPS base must win over that loopback URL.
@@ -174,6 +177,8 @@
 					session.base = saveBase(payloadBase);
 				}
 			}
+			if (typeof parsed.session_id === 'string') sessionId = parsed.session_id;
+			if (typeof parsed.secret === 'string') secret = parsed.secret;
 			return true;
 		} catch {
 			tell('The pasted payload is not valid JSON.');
